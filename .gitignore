@@ -1,0 +1,19 @@
+# Large tool installs and caches, not settings
+Windhawk/
+opencode/whisper/
+.sentry-native/
+
+# Secrets: API keys and passwords live in these files
+opencode/opencode.json
+opencode/service.json
+kilo/kilo.jsonc
+
+# Local session state
+kilo/agent-manager.json
+kilo/.bash-permission-migrated
+yasb/yasb.log
+yasb/dumps/
+
+# OS noise
+Thumbs.db
+desktop.ini

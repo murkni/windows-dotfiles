@@ -1,0 +1,42 @@
+{
+  "ThreeFingerLeft": {
+    "keyparams": null,
+    "action": 1
+  },
+  "ThreeFingerRight": {
+    "keyparams": null,
+    "action": 1
+  },
+  "ThreeFingerDown": {
+    "keyparams": 7536656,
+    "action": 65535
+  },
+  "ThreeFingerUp": {
+    "keyparams": null,
+    "action": 2
+  },
+  "FourFingerLeft": {
+    "action": null,
+    "keyparams": null
+  },
+  "FourFingerRight": {
+    "action": null,
+    "keyparams": null
+  },
+  "FourFingerUp": {
+    "action": null,
+    "keyparams": null
+  },
+  "FourFingerDown": {
+    "action": null,
+    "keyparams": null
+  },
+  "ThreeFingerSlideEnabled": {
+    "action": 65535,
+    "keyparams": null
+  },
+  "FourFingerSlideEnabled": {
+    "action": null,
+    "keyparams": null
+  }
+}

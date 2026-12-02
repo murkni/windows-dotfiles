@@ -1,0 +1,7 @@
+{
+  "whkdConfig": "%USERPROFILE%\\.config\\whkdrc",
+  "komorebiConfig": "%USERPROFILE%\\.config\\komorebi\\komorebi.json",
+  "gesturesScript": "%USERPROFILE%\\.config\\scripts\\gestures.ps1",
+  "customBindings": "custom-bindings.json",
+  "theme": "theme.json"
+}

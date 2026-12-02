@@ -1,0 +1,18 @@
+[config]
+version_check = false
+fallback_color = "#ffbf9b"
+prefer = "lightness"
+
+[templates.komorebi-borders]
+input_path = 'C:\Users\Asus\.config\scripts\komorebi-borders.ps1.tmpl'
+output_path = 'C:\Users\Asus\.config\scripts\komorebi-borders.ps1'
+post_hook = 'powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\Asus\.config\scripts\komorebi-borders.ps1'
+
+[templates.telegram]
+input_path = 'C:\Users\Asus\.config\matugen\templates\telegram\telegram.tdesktop-theme'
+output_path = 'C:\Users\Asus\.config\matugen\out\telegram\colors.tdesktop-theme'
+post_hook = 'powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\Asus\.config\scripts\apply-telegram.ps1'
+
+[templates.keybinds-helper]
+input_path = 'C:\Users\Asus\.config\matugen\templates\keybinds-helper\theme.json'
+output_path = 'C:\Users\Asus\.config\keybinds-helper\theme.json'

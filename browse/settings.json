@@ -1,0 +1,9 @@
+{
+  "entry": "C:\\Users\\Asus\\.local\\bin\\browse.exe",
+  "version": "0.1.5",
+  "method": "binary",
+  "agents": [],
+  "opencodeConfigs": [
+    "C:\\Users\\Asus\\.config\\opencode\\opencode.json"
+  ]
+}

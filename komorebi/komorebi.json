@@ -1,0 +1,89 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LGUG2Z/komorebi/v0.1.41/schema.json",
+  "app_specific_configuration_path": "$Env:USERPROFILE/.config/komorebi/applications.json",
+  "window_hiding_behaviour": "Cloak",
+  "cross_monitor_move_behaviour": "Insert",
+  "default_workspace_padding": 6,
+  "default_container_padding": 4,
+  "layout_defaults": {
+    "Scrolling": {
+      "layout_options": {
+        "scrolling": {
+          "columns": 2
+        }
+      }
+    }
+  },
+  "animation": {
+    "enabled": true,
+    "movement": {
+      "enabled": true,
+      "duration": 50,
+      "fps": 60,
+      "style": "Linear"
+    }
+  },
+  "border": true,
+  "border_width": 3,
+  "border_offset": -1,
+  "border_colours": {
+    "single": "#d77800",
+    "stack": "#d77800",
+    "monocle": "#d77800",
+    "floating": "#d77800",
+    "unfocused": "#412400"
+  },
+  "transparency": false,
+  "mouse_follows_focus": false,
+  "monitors": [
+    {
+      "workspaces": [
+        {
+          "name": "1",
+          "layout": "Scrolling",
+          "layout_options": {
+            "scrolling": {
+              "columns": 2
+            }
+          }
+        },
+        {
+          "name": "2",
+          "layout": "BSP"
+        },
+        {
+          "name": "3",
+          "layout": "BSP"
+        },
+        {
+          "name": "4",
+          "layout": "BSP"
+        },
+        {
+          "name": "5",
+          "layout": "Grid"
+        },
+        {
+          "name": "6",
+          "layout": "BSP"
+        },
+        {
+          "name": "7",
+          "layout": "BSP"
+        },
+        {
+          "name": "8",
+          "layout": "BSP"
+        },
+        {
+          "name": "9",
+          "layout": "BSP"
+        },
+        {
+          "name": "10",
+          "layout": "BSP"
+        }
+      ]
+    }
+  ]
+}

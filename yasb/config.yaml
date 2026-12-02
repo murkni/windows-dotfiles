@@ -1,0 +1,94 @@
+debug: true
+watch_stylesheet: true
+watch_config: true
+show_systray: false
+
+bars:
+  island:
+    screens: ['*']
+    class_name: "yasb-bar"
+    alignment:
+      position: "bottom"
+      align: "right"
+    dimensions:
+      width: "auto"
+      height: 38
+    padding:
+      top: 0
+      bottom: 1
+      left: 0
+      right: 312
+    animation:
+      enabled: true
+      duration: 180
+      type: "slide"
+    window_flags:
+      always_on_top: true
+      windows_app_bar: true
+      hide_on_fullscreen: false
+      hide_on_maximized: false
+      auto_hide: false
+    widgets:
+      left: ["komorebi_workspaces", "komorebi_layout"]
+      center: []
+      right: []
+
+widgets:
+  komorebi_workspaces:
+    type: "komorebi.workspaces.WorkspaceWidget"
+    options:
+      label_offline: "offline"
+      label_workspace_btn: "{index}"
+      label_workspace_active_btn: "{index}"
+      label_workspace_populated_btn: "{index}"
+      hide_empty_workspaces: false
+      label_zero_index: false
+      enable_scroll_switching: true
+      hide_if_offline: false
+      app_icons:
+        enabled_populated: false
+        enabled_active: false
+
+  komorebi_layout:
+    type: "komorebi.active_layout.ActiveLayoutWidget"
+    options:
+      hide_if_offline: true
+      label: "{icon}"
+      layouts: [
+        'bsp',
+        'columns',
+        'rows',
+        'grid',
+        'vertical_stack',
+        'horizontal_stack',
+        'scrolling',
+        'ultrawide_vertical_stack',
+        'right_main_vertical_stack'
+      ]
+      layout_icons:
+        bsp: "\uebeb"
+        columns: "\uebf7"
+        rows: "\uec01"
+        grid: "\ue8a9"
+        scrolling: "\uebf7"
+        vertical_stack: "\uebee"
+        horizontal_stack: "\uebf0"
+        ultrawide_vertical_stack: "\uebee"
+        right_main_vertical_stack: "\uebf1"
+        monocle: "\uf06f"
+        maximized: "\uf06f"
+        floating: "\uf2d2"
+        paused: "\udb83\udf89"
+        tiling: "\udb81\ude40"
+      callbacks:
+        on_left: 'toggle_monocle'
+        on_middle: 'toggle_float'
+        on_right: 'toggle_layout_menu'
+      layout_menu:
+        blur: true
+        round_corners: true
+        round_corners_type: "normal"
+        border_color: "System"
+        alignment: "right"
+        direction: "up"
+        show_layout_icons: true

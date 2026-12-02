@@ -1,0 +1,70 @@
+* {
+    font-family: 'JetBrains Mono', 'Segoe Fluent Icons';
+    font-size: 12px;
+    color: #d5d0c5;
+}
+
+.yasb-bar {
+    background-color: rgba(29, 32, 33, 0.92);
+    border-radius: 0;
+    padding: 0 6px;
+}
+
+.komorebi-workspaces .widget-container {
+    background: transparent;
+}
+
+.komorebi-workspaces .ws-btn {
+    background: transparent;
+    color: #8c8779;
+    padding: 2px 7px;
+    margin: 0 1px;
+    border-radius: 0;
+    transition: background 140ms ease-out, color 140ms ease-out;
+}
+
+.komorebi-workspaces .ws-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
+}
+
+.komorebi-workspaces .ws-btn.populated {
+    color: #b8b2a3;
+    border: 1px solid #8c8779;
+}
+
+.komorebi-workspaces .ws-btn.active {
+    background: #5f6a76;
+    color: #ffffff;
+}
+
+.komorebi-active-layout .widget-container {
+    background: transparent;
+}
+
+.komorebi-active-layout .label {
+    color: #b8b2a3;
+    padding: 0 6px;
+}
+
+.komorebi-active-layout:hover .label {
+    color: #ffffff;
+}
+
+.komorebi-layout-menu {
+    background-color: rgba(29, 32, 33, 0.97);
+    border-radius: 0;
+    padding: 6px;
+}
+
+.komorebi-layout-menu .menu-item {
+    padding: 6px 10px;
+    border-radius: 0;
+    color: #d5d0c5;
+}
+
+.komorebi-layout-menu .menu-item:hover {
+    background-color: rgba(255, 255, 255, 0.09);
+    color: #ffffff;
+}
+

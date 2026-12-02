@@ -1,0 +1,55 @@
+{
+  "delay_seconds": 5,
+  "apps": [
+    {
+      "name": "telegram",
+      "enabled": true,
+      "process": "Telegram",
+      "path": "C:\\Users\\Asus\\Downloads\\Telegram Desktop\\Telegram.exe",
+      "args": [],
+      "workspace": 4
+    },
+    {
+      "name": "viber",
+      "enabled": true,
+      "process": "Viber",
+      "path": "C:\\Users\\Asus\\AppData\\Local\\Viber\\Viber.exe",
+      "args": [],
+      "workspace": 4
+    },
+    {
+      "name": "max",
+      "enabled": true,
+      "process": "max",
+      "path": "C:\\Users\\Asus\\AppData\\Roaming\\MAX\\max.exe",
+      "args": [],
+      "workspace": 4
+    },
+    {
+      "name": "whatsapp",
+      "enabled": true,
+      "process": "WhatsApp.Root",
+      "path": "explorer.exe",
+      "args": [
+        "shell:AppsFolder\\5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"
+      ],
+      "workspace": 4
+    },
+    {
+      "name": "windhawk",
+      "enabled": true,
+      "process": "windhawk",
+      "path": "C:\\Users\\Asus\\.config\\Windhawk\\windhawk.exe",
+      "args": ["-tray-only"],
+      "workspace": null
+    },
+    {
+      "name": "opencode",
+      "enabled": true,
+      "process": "OpenCode",
+      "path": "C:\\Users\\Asus\\AppData\\Local\\Programs\\ai.opencode.desktop\\OpenCode.exe",
+      "args": [],
+      "workspace": 3
+    }
+  ]
+}

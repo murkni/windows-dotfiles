@@ -1,0 +1,5 @@
+{
+  "title": "Komorebi WM",
+  "message": "Start Komorebi WM?",
+  "startScript": "scripts\\komorebi-start.cmd"
+}

@@ -1,0 +1,13 @@
+{
+  "name": "Matugen",
+  "mode": "dark",
+  "background": "#16130b",
+  "surface": "#1e1b13",
+  "header": "#221f17",
+  "border": "#4b4639",
+  "hover": "#2d2a21",
+  "accent": "#dfc56d",
+  "text": "#e9e2d4",
+  "muted": "#cec6b4",
+  "dim": "#979080"
+}

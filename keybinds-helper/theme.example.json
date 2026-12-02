@@ -1,0 +1,26 @@
+{
+  "name": "Custom example",
+  "mode": "auto",
+  "dark": {
+    "background": "#121217",
+    "surface": "#1b1b23",
+    "header": "#17171d",
+    "border": "#343442",
+    "hover": "#282836",
+    "accent": "#8b7cf6",
+    "text": "#f4f4f8",
+    "muted": "#a3a3b3",
+    "dim": "#777789"
+  },
+  "light": {
+    "background": "#f5f5fa",
+    "surface": "#ffffff",
+    "header": "#ededf3",
+    "border": "#d8d8e2",
+    "hover": "#e7e7f0",
+    "accent": "#6757d9",
+    "text": "#20202a",
+    "muted": "#646477",
+    "dim": "#85859a"
+  }
+}

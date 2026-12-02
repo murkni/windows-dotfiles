@@ -1,0 +1,182 @@
+.shell cmd
+
+# Конфиг перенесён с Hyprland-дотов blackcityskyline/dots (keybinds.lua).
+# Обозначения: win = SUPER, ctrl = CTRL, shift = SHIFT.
+
+# --- Service ---------------------------------------------------------------
+# keybinds-helper: Restart whkd | Перезапустить whkd и перечитать сочетания | Reload the hotkey configuration
+alt + o          : taskkill /f /im whkd.exe >nul 2>&1 & start "" /b whkd
+# keybinds-helper: Reload Komorebi | Перезачитать конфигурацию Komorebi | Reload the window manager configuration
+alt + shift + o  : "C:\Program Files\komorebi\bin\komorebic.exe" reload-configuration
+# keybinds-helper: Toggle shortcuts | Включить или отключить горячие клавиши Komorebi | Enable or disable Komorebi shortcuts
+alt + i          : "C:\Program Files\komorebi\bin\komorebic.exe" toggle-shortcuts
+# keybinds-helper: Pause / resume | Приостановить или возобновить Komorebi | Pause or resume Komorebi
+alt + p          : "C:\Program Files\komorebi\bin\komorebic.exe" toggle-pause
+
+# --- Applications (как в дотсах: терминал, файлы, браузер, телега) ---------
+# keybinds-helper: Windows Terminal | Открыть новый терминал | Open a new terminal
+win + return     : start "" wt.exe
+# keybinds-helper: File Explorer | Открыть Проводник | Open File Explorer
+win + e          : start "" shell:AppsFolder\Files_1y0xx7n9077q4!App
+# keybinds-helper: Work folder | Открыть папку Work | Open the Work folder
+win + shift + e  : start "" files-stable "C:\Users\Asus\Desktop\Work"
+# keybinds-helper: Google Chrome | Открыть Chrome | Open Chrome
+win + b          : start "" "C:\Program Files\Google\Chrome\Application\chrome.exe"
+# keybinds-helper: Telegram | Открыть Telegram | Open Telegram
+win + t          : start "" tg://
+# keybinds-helper: Sound settings | Открыть настройки звука Windows | Open Windows sound settings
+win + i          : start "" ms-settings:sound
+# keybinds-helper: Hiddify | Открыть Hiddify | Open Hiddify
+win + v          : start "" "C:\Program Files\Hiddify\Hiddify.exe"
+# keybinds-helper: Clipboard history | Открыть или закрыть историю буфера обмена | Toggle the clipboard history window
+win + c          : "C:\Users\Asus\AppData\Local\Programs\Vicinae\bin\vicinae.exe" "vicinae://launch/clipboard/history?toggle=true"
+# keybinds-helper: Open Keybinds | Открыть этот справочник | Show this helper
+win + oem_2      : start "" "C:\Users\Asus\.config\keybinds-helper\keybinds-helper.exe"
+
+# --- Screenshots -----------------------------------------------------------
+# keybinds-helper: Screenshot | Открыть инструмент скриншотов Windows | Open the Windows screenshot tool
+win + s          : start "" ms-screenclip:
+# keybinds-helper: Screenshot | Открыть инструмент скриншотов Windows | Open the Windows screenshot tool
+print            : start "" ms-screenclip:
+
+# --- Window actions --------------------------------------------------------
+# keybinds-helper: Close window | Закрыть активное окно | Close the active window
+win + q          : "C:\Program Files\komorebi\bin\komorebic.exe" close
+# keybinds-helper: Toggle maximize | Развернуть или восстановить активное окно | Maximize or restore the active window
+win + f          : "C:\Program Files\komorebi\bin\komorebic.exe" toggle-maximize
+# keybinds-helper: Toggle floating | Переключить активное окно между плиткой и плавающим режимом | Switch the active window between tiled and floating
+win + shift + f  : "C:\Program Files\komorebi\bin\komorebic.exe" toggle-float
+# keybinds-helper: Toggle monocle | Включить или отключить режим monocle | Toggle the monocle layout
+win + p          : "C:\Program Files\komorebi\bin\komorebic.exe" toggle-monocle
+
+# --- Focus (win + h/j/k/l и стрелки) ---------------------------------------
+# keybinds-helper: Focus left | Переместить фокус на окно слева | Move focus to the window on the left
+win + h          : "C:\Program Files\komorebi\bin\komorebic.exe" focus left
+# keybinds-helper: Focus right | Переместить фокус на окно справа | Move focus to the window on the right
+win + l          : "C:\Program Files\komorebi\bin\komorebic.exe" focus right
+# keybinds-helper: Focus up | Переместить фокус на окно сверху | Move focus to the window above
+win + k          : "C:\Program Files\komorebi\bin\komorebic.exe" focus up
+# keybinds-helper: Focus down | Переместить фокус на окно снизу | Move focus to the window below
+win + j          : "C:\Program Files\komorebi\bin\komorebic.exe" focus down
+# keybinds-helper: Focus left | Переместить фокус на окно слева | Move focus to the window on the left
+win + left       : "C:\Program Files\komorebi\bin\komorebic.exe" focus left
+# keybinds-helper: Focus right | Переместить фокус на окно справа | Move focus to the window on the right
+win + right      : "C:\Program Files\komorebi\bin\komorebic.exe" focus right
+# keybinds-helper: Focus up | Переместить фокус на окно сверху | Move focus to the window above
+win + up         : "C:\Program Files\komorebi\bin\komorebic.exe" focus up
+# keybinds-helper: Focus down | Переместить фокус на окно снизу | Move focus to the window below
+win + down       : "C:\Program Files\komorebi\bin\komorebic.exe" focus down
+
+# --- Swap (win + shift + направление) --------------------------------------
+# keybinds-helper: Move left | Переместить активное окно влево | Move the active window left
+win + shift + h     : "C:\Program Files\komorebi\bin\komorebic.exe" move left
+# keybinds-helper: Move right | Переместить активное окно вправо | Move the active window right
+win + shift + l     : "C:\Program Files\komorebi\bin\komorebic.exe" move right
+# keybinds-helper: Move up | Переместить активное окно вверх | Move the active window up
+win + shift + k     : "C:\Program Files\komorebi\bin\komorebic.exe" move up
+# keybinds-helper: Move down | Переместить активное окно вниз | Move the active window down
+win + shift + j     : "C:\Program Files\komorebi\bin\komorebic.exe" move down
+# keybinds-helper: Move left | Переместить активное окно влево | Move the active window left
+win + shift + left  : "C:\Program Files\komorebi\bin\komorebic.exe" move left
+# keybinds-helper: Move right | Переместить активное окно вправо | Move the active window right
+win + shift + right : "C:\Program Files\komorebi\bin\komorebic.exe" move right
+# keybinds-helper: Move up | Переместить активное окно вверх | Move the active window up
+win + shift + up    : "C:\Program Files\komorebi\bin\komorebic.exe" move up
+# keybinds-helper: Move down | Переместить активное окно вниз | Move the active window down
+win + shift + down  : "C:\Program Files\komorebi\bin\komorebic.exe" move down
+
+# --- Resize (win + tab + направление) -------------------------------------
+# keybinds-helper: Resize - | Уменьшить ширину активного окна | Resize the active window horizontally · decrease
+win + tab + h      : "C:\Program Files\komorebi\bin\komorebic.exe" resize-axis horizontal decrease
+# keybinds-helper: Resize + | Увеличить ширину активного окна | Resize the active window horizontally · increase
+win + tab + l      : "C:\Program Files\komorebi\bin\komorebic.exe" resize-axis horizontal increase
+# keybinds-helper: Resize - | Уменьшить высоту активного окна | Resize the active window vertically · decrease
+win + tab + k      : "C:\Program Files\komorebi\bin\komorebic.exe" resize-axis vertical decrease
+# keybinds-helper: Resize + | Увеличить высоту активного окна | Resize the active window vertically · increase
+win + tab + j      : "C:\Program Files\komorebi\bin\komorebic.exe" resize-axis vertical increase
+# keybinds-helper: Resize - | Уменьшить ширину активного окна | Resize the active window horizontally · decrease
+win + tab + left   : "C:\Program Files\komorebi\bin\komorebic.exe" resize-axis horizontal decrease
+# keybinds-helper: Resize + | Увеличить ширину активного окна | Resize the active window horizontally · increase
+win + tab + right  : "C:\Program Files\komorebi\bin\komorebic.exe" resize-axis horizontal increase
+# keybinds-helper: Resize - | Уменьшить высоту активного окна | Resize the active window vertically · decrease
+win + tab + up     : "C:\Program Files\komorebi\bin\komorebic.exe" resize-axis vertical decrease
+# keybinds-helper: Resize + | Увеличить высоту активного окна | Resize the active window vertically · increase
+win + tab + down   : "C:\Program Files\komorebi\bin\komorebic.exe" resize-axis vertical increase
+
+# --- Cycle windows: native Windows Alt+Tab (whkd не перехватывает) ----------
+
+# --- Groups -> stacks ------------------------------------------------------
+# keybinds-helper: Stack all windows | Собрать все окна текущего workspace в стек | Stack all windows in the current workspace
+win + tab + g    : "C:\Program Files\komorebi\bin\komorebic.exe" stack-all
+# keybinds-helper: Next in stack | Перейти к следующему окну в стеке | Cycle to the next window in the stack
+win + shift + tab : "C:\Program Files\komorebi\bin\komorebic.exe" cycle-stack next
+# keybinds-helper: Unstack windows | Вернуть окна из стека в раскладку | Return stacked windows to the layout
+win + oem_1       : "C:\Program Files\komorebi\bin\komorebic.exe" unstack
+
+# --- Layout ----------------------------------------------------------------
+# keybinds-helper: Cycle layout | Переключить раскладку текущего workspace | Cycle the workspace layout
+win + oem_5       : "C:\Program Files\komorebi\bin\komorebic.exe" cycle-layout
+# keybinds-helper: Flip vertically | Отразить раскладку по вертикали | Flip the layout on the vertical axis
+win + f5          : "C:\Program Files\komorebi\bin\komorebic.exe" flip-layout vertical
+# keybinds-helper: Flip horizontally | Отразить раскладку по горизонтали | Flip the layout on the horizontal axis
+win + f6          : "C:\Program Files\komorebi\bin\komorebic.exe" flip-layout horizontal
+# keybinds-helper: Retile | Пересчитать раскладку текущего workspace | Recalculate the workspace layout
+win + shift + r   : "C:\Program Files\komorebi\bin\komorebic.exe" retile
+
+# --- Workspaces ------------------------------------------------------------
+# keybinds-helper: Workspace 1 | Перейти на workspace 1 · BSP layout | Focus workspace 1 · BSP layout
+win + 1           : "C:\Program Files\komorebi\bin\komorebic.exe" focus-workspace 0
+# keybinds-helper: Workspace 2 | Перейти на workspace 2 · BSP layout | Focus workspace 2 · BSP layout
+win + 2           : "C:\Program Files\komorebi\bin\komorebic.exe" focus-workspace 1
+# keybinds-helper: Workspace 3 | Перейти на workspace 3 · BSP layout | Focus workspace 3 · BSP layout
+win + 3           : "C:\Program Files\komorebi\bin\komorebic.exe" focus-workspace 2
+# keybinds-helper: Workspace 4 | Перейти на workspace 4 · BSP layout | Focus workspace 4 · BSP layout
+win + 4           : "C:\Program Files\komorebi\bin\komorebic.exe" focus-workspace 3
+# keybinds-helper: Workspace 5 | Перейти на workspace 5 · Grid layout | Focus workspace 5 · Grid layout
+win + 5           : "C:\Program Files\komorebi\bin\komorebic.exe" focus-workspace 4
+# keybinds-helper: Workspace 6 | Перейти на workspace 6 · BSP layout | Focus workspace 6 · BSP layout
+win + 6           : "C:\Program Files\komorebi\bin\komorebic.exe" focus-workspace 5
+# keybinds-helper: Workspace 7 | Перейти на workspace 7 · BSP layout | Focus workspace 7 · BSP layout
+win + 7           : "C:\Program Files\komorebi\bin\komorebic.exe" focus-workspace 6
+# keybinds-helper: Workspace 8 | Перейти на workspace 8 · BSP layout | Focus workspace 8 · BSP layout
+win + 8           : "C:\Program Files\komorebi\bin\komorebic.exe" focus-workspace 7
+# keybinds-helper: Workspace 9 | Перейти на workspace 9 · BSP layout | Focus workspace 9 · BSP layout
+win + 9           : "C:\Program Files\komorebi\bin\komorebic.exe" focus-workspace 8
+# keybinds-helper: Workspace 10 | Перейти на workspace 10 · BSP layout | Focus workspace 10 · BSP layout
+win + 0           : "C:\Program Files\komorebi\bin\komorebic.exe" focus-workspace 9
+
+# --- Move to workspace (alt + w + number) ----------------------------------
+# keybinds-helper: Move to workspace 1 | Переместить активное окно на workspace 1 · BSP layout | Move the active window to workspace 1 · BSP layout
+alt + w + 1    : "C:\Program Files\komorebi\bin\komorebic.exe" move-to-workspace 0
+# keybinds-helper: Move to workspace 2 | Переместить активное окно на workspace 2 · BSP layout | Move the active window to workspace 2 · BSP layout
+alt + w + 2    : "C:\Program Files\komorebi\bin\komorebic.exe" move-to-workspace 1
+# keybinds-helper: Move to workspace 3 | Переместить активное окно на workspace 3 · BSP layout | Move the active window to workspace 3 · BSP layout
+alt + w + 3    : "C:\Program Files\komorebi\bin\komorebic.exe" move-to-workspace 2
+# keybinds-helper: Move to workspace 4 | Переместить активное окно на workspace 4 · BSP layout | Move the active window to workspace 4 · BSP layout
+alt + w + 4    : "C:\Program Files\komorebi\bin\komorebic.exe" move-to-workspace 3
+# keybinds-helper: Move to workspace 5 | Переместить активное окно на workspace 5 · Grid layout | Move the active window to workspace 5 · Grid layout
+alt + w + 5    : "C:\Program Files\komorebi\bin\komorebic.exe" move-to-workspace 4
+# keybinds-helper: Move to workspace 6 | Переместить активное окно на workspace 6 · BSP layout | Move the active window to workspace 6 · BSP layout
+alt + w + 6    : "C:\Program Files\komorebi\bin\komorebic.exe" move-to-workspace 5
+# keybinds-helper: Move to workspace 7 | Переместить активное окно на workspace 7 · BSP layout | Move the active window to workspace 7 · BSP layout
+alt + w + 7    : "C:\Program Files\komorebi\bin\komorebic.exe" move-to-workspace 6
+# keybinds-helper: Move to workspace 8 | Переместить активное окно на workspace 8 · BSP layout | Move the active window to workspace 8 · BSP layout
+alt + w + 8    : "C:\Program Files\komorebi\bin\komorebic.exe" move-to-workspace 7
+# keybinds-helper: Move to workspace 9 | Переместить активное окно на workspace 9 · BSP layout | Move the active window to workspace 9 · BSP layout
+alt + w + 9    : "C:\Program Files\komorebi\bin\komorebic.exe" move-to-workspace 8
+# keybinds-helper: Move to workspace 10 | Переместить активное окно на workspace 10 · BSP layout | Move the active window to workspace 10 · BSP layout
+alt + w + 0    : "C:\Program Files\komorebi\bin\komorebic.exe" move-to-workspace 9
+
+# Скролл по рабочим (аналог SUPER + колесо в дотсах)
+# keybinds-helper: Previous workspace | Перейти на предыдущий workspace | Cycle to the previous workspace
+win + oem_4       : "C:\Program Files\komorebi\bin\komorebic.exe" cycle-workspace previous
+# keybinds-helper: Next workspace | Перейти на следующий workspace | Cycle to the next workspace
+win + oem_6       : "C:\Program Files\komorebi\bin\komorebic.exe" cycle-workspace next
+
+# Тачпад-жесты (3 и 4 пальца) -> скрипты из C:\Users\Asus\.config\scripts
+f13 : wscript.exe "C:\Users\Asus\.config\scripts\run-hidden.vbs" "C:\Users\Asus\.config\scripts\ws-next.ps1"
+f14 : wscript.exe "C:\Users\Asus\.config\scripts\run-hidden.vbs" "C:\Users\Asus\.config\scripts\ws-prev.ps1"
+f15 : wscript.exe "C:\Users\Asus\.config\scripts\run-hidden.vbs" "C:\Users\Asus\.config\scripts\close-window.ps1"
+f16 : wscript.exe "C:\Users\Asus\.config\scripts\run-hidden.vbs" "C:\Users\Asus\.config\scripts\minimize-window.ps1"
+f19 : wscript.exe "C:\Users\Asus\.config\scripts\run-hidden.vbs" "C:\Users\Asus\.config\scripts\fullscreen.ps1"
+f20 : wscript.exe "C:\Users\Asus\.config\scripts\run-hidden.vbs" "C:\Users\Asus\.config\scripts\float-toggle.ps1"
