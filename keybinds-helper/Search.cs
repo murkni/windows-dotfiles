@@ -210,8 +210,6 @@ internal static class FuzzySearch
                 return entry.Category;
             case "RawInput":
                 return entry.RawInput;
-            case "Command":
-                return entry.Command;
             default:
                 return null;
         }

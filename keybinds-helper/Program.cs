@@ -509,8 +509,6 @@ internal sealed class MainForm : Form
             keyboardView.Visible = true;
             bindingView.Visible = false;
             keyboardView.BringToFront();
-            if (searchBox != null && searchBox.Focused)
-                keyboardView.Focus();
             UpdateStatus();
             return;
         }

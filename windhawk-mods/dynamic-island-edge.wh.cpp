@@ -1,8 +1,8 @@
 // ==WindhawkMod==
 // @id              dynamic-island-edge
 // @name            Dynamic Island for Windows (Edge Trigger + Shelf)
-// @description     Local patch of dynamic-island-for-windows 1.4.0: screen-edge activation trigger, File Tray shelf on by default, and a configurable komorebi workspace bar edge module (cell sizes, opacity, occupied styles, layout dropdown with tiling/float/monocle toggles, workspace-switch OSD, overview placement) plus a Gruvbox theme.
-// @version         1.7.1
+// @description     Local patch of dynamic-island-for-windows 1.4.0: screen-edge activation trigger, File Tray shelf on by default, and a configurable komorebi workspace bar edge module (cell sizes, opacity, occupied styles, layout dropdown with tiling/float/monocle toggles, workspace-switch OSD, overview placement, real-desktop workspace previews via DXGI duplication) plus a Gruvbox theme.
+// @version         1.8.0
 // @author          Himanshu
 // @github          https://github.com/devcode90
 // @include         windhawk.exe
@@ -288,6 +288,9 @@ We love community contributions! To ensure high-quality updates, please follow t
       - off: Off
       - blur: Blur
       - acrylic: Acrylic
+  - Previews: true
+    $name: Desktop previews in overview
+    $description: Each overview card shows the last real desktop frame captured while that workspace was focused (silent DXGI screen duplication on a background thread). Workspaces never visited since the mod loaded fall back to the wireframe view.
   - OverviewPosition: island
     $name: Workspace overview opens
     $description: Where the expanded workspace overview appears when opened (from the bar or from the island). Growing out of the bar slides the island to the bar's edge and zooms the overview open there.
@@ -713,6 +716,8 @@ We love community contributions! To ensure high-quality updates, please follow t
 #include <devpropdef.h>
 #include <dbt.h>
 #include <d2d1.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
 #include <dwrite.h>
 #include <wincodec.h>
 #include <shcore.h>
@@ -1414,6 +1419,7 @@ struct Settings {
     int workspaceBarOsd = 1;                 // WorkspaceBar.Osd: 0 off, 1 full, 2 short
     std::wstring workspaceBarOsdPos = L"bottom-center";  // WorkspaceBar.OsdPosition, anchor
     int workspaceBarBlur = 0;                // WorkspaceBar.Blur: 0 off, 1 blur, 2 acrylic
+    bool workspaceBarPreviews = true;        // WorkspaceBar.Previews (overview desktop frames)
     OverviewPosition overviewPosition = OverviewPosition::Island;
     float backdropFillAlpha = 0.45f;  // how opaque the pill's own fill stays
 
@@ -3303,6 +3309,8 @@ void LoadSettings() {
         }
         next.workspaceBarOsdPos = GetStringSettingCopy(L"WorkspaceBar.OsdPosition");
         if (next.workspaceBarOsdPos.empty()) next.workspaceBarOsdPos = L"bottom-center";
+        const std::wstring pv = GetStringSettingCopy(L"WorkspaceBar.Previews");
+        next.workspaceBarPreviews = pv.empty() ? true : (_wtoi(pv.c_str()) != 0 || _wcsicmp(pv.c_str(), L"true") == 0);
         const std::wstring bl = GetStringSettingCopy(L"WorkspaceBar.Blur");
         if (EqualsNoCase(bl, L"acrylic")) {
             next.workspaceBarBlur = 2;
@@ -12305,6 +12313,10 @@ std::string RunCapture(const std::wstring& cmdLine) {
     return out;
 }
 
+// Defined with the desktop frame cache below; the state parsers call it on
+// every poll so workspace previews track focus changes.
+void MaybeRequestFocusCapture(int focused);
+
 void PollOverviewSnapshot() {
     const std::string raw = RunCapture(std::wstring(L"cmd.exe /c \"") + kOverviewScript + L"\"");
     std::vector<OverviewWin> wins;
@@ -12344,6 +12356,278 @@ void PollOverviewSnapshot() {
     g_overviewFocused = focused;
     g_overviewMonW = monW;
     g_overviewMonH = monH;
+    MaybeRequestFocusCapture(focused);
+}
+
+// ── Desktop frame cache (real workspace previews) ────────────────────────────
+// Windows only renders the focused desktop, so the honest "what does the
+// workspace actually look like" is the last frame that was physically on the
+// monitor while it was focused. A background thread duplicates the primary
+// monitor through DXGI desktop duplication (silent, no consent UI, unlike
+// Windows.Graphics.Capture on this OS) and caches one frame per komorebi
+// workspace. The state parsers request a capture whenever the focused index
+// changes plus a 5 s refresh; the overview cards draw the cache. Workspaces
+// never visited since load fall back to the wireframe.
+struct DeskFrame {
+    uint32_t w = 0, h = 0, stride = 0;
+    std::vector<uint8_t> px;  // BGRA, top-down
+    uint64_t version = 0;     // bumped on every stored frame
+};
+std::mutex g_deskFrameMutex;
+std::unordered_map<int, DeskFrame> g_deskFrames;  // komorebi ws index -> last frame
+std::atomic<uint64_t> g_deskFrameGen{0};
+std::atomic<int> g_deskFocusedNow{-1};   // last focused ws seen by the pollers
+std::atomic<int> g_deskLastReqWs{-1};
+std::atomic<uint64_t> g_deskLastReqTick{0};
+std::atomic<bool> g_deskReqPending{false};
+std::atomic<int> g_deskReqWs{-1};
+HANDLE g_deskReqEvent = nullptr;
+HANDLE g_deskThread = nullptr;
+
+typedef HRESULT(WINAPI* PFN_D3D11CreateDevice)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE,
+                                               UINT, const D3D_FEATURE_LEVEL*, UINT, UINT,
+                                               ID3D11Device**, D3D_FEATURE_LEVEL*,
+                                               ID3D11DeviceContext**);
+typedef HRESULT(WINAPI* PFN_CreateDXGIFactory1)(REFIID riid, void** ppv);
+
+void RequestDeskCapture(int ws) {
+    if (ws < 0) {
+        return;
+    }
+    g_deskReqWs = ws;
+    g_deskReqPending = true;
+    if (g_deskReqEvent) {
+        SetEvent(g_deskReqEvent);
+    }
+}
+
+// Called from the bar 700 ms poll and the island overview poll. Skipped while
+// the overview is on screen, so a card can never screenshot the grid itself.
+void MaybeRequestFocusCapture(int focused) {
+    if (!g_settings.workspaceBarPreviews || focused < 0) {
+        return;
+    }
+    g_deskFocusedNow.store(focused, std::memory_order_relaxed);
+    if (g_overviewShown.load(std::memory_order_relaxed)) {
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    const int prev = g_deskLastReqWs.exchange(focused, std::memory_order_relaxed);
+    if (prev != focused || now - g_deskLastReqTick.load(std::memory_order_relaxed) >= 5000) {
+        g_deskLastReqTick.store(now, std::memory_order_relaxed);
+        RequestDeskCapture(focused);
+    }
+}
+
+DWORD WINAPI DeskCaptureThreadProc(void*) {
+    // Load dynamically: the mod must keep linking with whatever the Windhawk
+    // toolchain provides; d3d11/dxgi presence is the only hard requirement and
+    // their absence simply disables previews.
+    HMODULE d3d11 = LoadLibraryW(L"d3d11.dll");
+    HMODULE dxgi = LoadLibraryW(L"dxgi.dll");
+    if (!d3d11 || !dxgi) {
+        return 0;
+    }
+    auto pCreateDevice = reinterpret_cast<PFN_D3D11CreateDevice>(
+        GetProcAddress(d3d11, "D3D11CreateDevice"));
+    auto pCreateFactory = reinterpret_cast<PFN_CreateDXGIFactory1>(
+        GetProcAddress(dxgi, "CreateDXGIFactory1"));
+    if (!pCreateDevice || !pCreateFactory) {
+        return 0;
+    }
+    ComPtr<IDXGIFactory1> factory;
+    if (FAILED(pCreateFactory(__uuidof(IDXGIFactory1),
+                              reinterpret_cast<void**>(factory.GetAddressOf())))) {
+        return 0;
+    }
+
+    // Match the duplication output to the primary monitor ("\\.\DISPLAY1") so
+    // Optimus/multi-adapter setups pick the surface the user actually sees.
+    wchar_t primaryName[320] = {};
+    {
+        MONITORINFOEXW mi = {};
+        mi.cbSize = sizeof(mi);
+        HMONITOR hm = MonitorFromWindow(GetShellWindow(), MONITOR_DEFAULTTOPRIMARY);
+        if (hm && GetMonitorInfoW(hm, &mi)) {
+            wcscpy_s(primaryName, mi.szDevice);
+        }
+    }
+
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> ctx;
+    ComPtr<IDXGIOutputDuplication> dup;
+    ComPtr<ID3D11Texture2D> staging;
+
+    auto ensureDevice = [&]() -> bool {
+        if (device) {
+            return true;
+        }
+        ComPtr<IDXGIAdapter1> adapter;
+        if (FAILED(factory->EnumAdapters1(0, &adapter))) {
+            return false;
+        }
+        D3D_FEATURE_LEVEL got = {};
+        if (FAILED(pCreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0,
+                                nullptr, 0, D3D11_SDK_VERSION, device.GetAddressOf(),
+                                &got, ctx.GetAddressOf()))) {
+            device.Reset();
+            ctx.Reset();
+            return false;
+        }
+        return true;
+    };
+
+    auto ensureDuplication = [&]() -> bool {
+        if (dup) {
+            return true;
+        }
+        if (!ensureDevice()) {
+            return false;
+        }
+        ComPtr<IDXGIAdapter1> adapter;
+        if (FAILED(factory->EnumAdapters1(0, &adapter))) {
+            return false;
+        }
+        ComPtr<IDXGIOutput1> out1;
+        for (UINT oi = 0; !out1; ++oi) {
+            ComPtr<IDXGIOutput> out;
+            if (FAILED(adapter->EnumOutputs(oi, &out))) {
+                break;
+            }
+            DXGI_OUTPUT_DESC od = {};
+            out->GetDesc(&od);
+            if (!primaryName[0] || _wcsicmp(od.DeviceName, primaryName) == 0) {
+                out.As(&out1);
+            }
+        }
+        if (!out1) {
+            ComPtr<IDXGIOutput> out0;
+            if (SUCCEEDED(adapter->EnumOutputs(0, &out0))) {
+                out0.As(&out1);
+            }
+        }
+        if (!out1) {
+            return false;
+        }
+        if (FAILED(out1->DuplicateOutput(device.Get(), &dup))) {
+            dup.Reset();  // secure desktop, RDP, driver quirk: retry next request
+            return false;
+        }
+        staging.Reset();
+        return true;
+    };
+
+    auto grab = [&](int ws) -> bool {
+        if (!ensureDuplication()) {
+            return false;
+        }
+        DXGI_OUTDUPL_FRAME_INFO fi = {};
+        ComPtr<IDXGIResource> res;
+        const HRESULT hr = dup->AcquireNextFrame(250, &fi, &res);
+        if (hr == DXGI_ERROR_ACCESS_LOST) {
+            dup.Reset();
+            staging.Reset();
+            return false;
+        }
+        if (FAILED(hr)) {
+            return false;  // timeout: the screen is unchanged, cache stays truthful
+        }
+        ComPtr<ID3D11Texture2D> desktop;
+        if (FAILED(res.As(&desktop))) {
+            dup->ReleaseFrame();
+            return false;
+        }
+        D3D11_TEXTURE2D_DESC dd = {};
+        desktop->GetDesc(&dd);
+        D3D11_TEXTURE2D_DESC sd = {};
+        sd.Width = dd.Width;
+        sd.Height = dd.Height;
+        sd.MipLevels = 1;
+        sd.ArraySize = 1;
+        sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        sd.SampleDesc.Count = 1;
+        sd.Usage = D3D11_USAGE_STAGING;
+        sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (staging) {
+            D3D11_TEXTURE2D_DESC cur = {};
+            staging->GetDesc(&cur);
+            if (cur.Width != sd.Width || cur.Height != sd.Height) {
+                staging.Reset();
+            }
+        }
+        if (!staging && FAILED(device->CreateTexture2D(&sd, nullptr, &staging))) {
+            dup->ReleaseFrame();
+            return false;
+        }
+        ctx->CopyResource(staging.Get(), desktop.Get());
+        D3D11_MAPPED_SUBRESOURCE ms = {};
+        if (FAILED(ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &ms))) {
+            dup->ReleaseFrame();
+            return false;
+        }
+        // Cap the cache at 1080p-equivalent; cards are a few hundred px wide.
+        uint32_t w = dd.Width, h = dd.Height;
+        while (w > 1920 || h > 1080) {
+            w = (w + 1) / 2;
+            h = (h + 1) / 2;
+        }
+        std::vector<uint8_t> px;
+        uint32_t stride = 0;
+        const uint8_t* src = static_cast<const uint8_t*>(ms.pData);
+        if (w == dd.Width && h == dd.Height) {
+            stride = ms.RowPitch;
+            px.assign(src, src + static_cast<size_t>(stride) * h);
+        } else {
+            stride = w * 4;
+            px.resize(static_cast<size_t>(stride) * h);
+            for (uint32_t y = 0; y < h; ++y) {
+                const uint32_t sy = std::min(y * 2, dd.Height - 1);
+                const uint8_t* srow = src + static_cast<size_t>(sy) * ms.RowPitch;
+                uint8_t* drow = px.data() + static_cast<size_t>(y) * stride;
+                for (uint32_t x = 0; x < w; ++x) {
+                    const uint32_t sx = std::min(x * 2, dd.Width - 1) * 4;
+                    drow[x * 4 + 0] = srow[sx + 0];
+                    drow[x * 4 + 1] = srow[sx + 1];
+                    drow[x * 4 + 2] = srow[sx + 2];
+                    drow[x * 4 + 3] = 255;
+                }
+            }
+        }
+        ctx->Unmap(staging.Get(), 0);
+        dup->ReleaseFrame();
+        DeskFrame f;
+        f.w = w;
+        f.h = h;
+        f.stride = stride;
+        f.px = std::move(px);
+        f.version = g_deskFrameGen.fetch_add(1, std::memory_order_relaxed) + 1;
+        std::lock_guard lock(g_deskFrameMutex);
+        g_deskFrames[ws] = std::move(f);
+        return true;
+    };
+
+    while (WaitForSingleObject(g_stopEvent, 0) == WAIT_TIMEOUT) {
+        HANDLE waits[] = {g_stopEvent, g_deskReqEvent};
+        WaitForMultipleObjects(2, waits, FALSE, INFINITE);
+        if (WaitForSingleObject(g_stopEvent, 0) != WAIT_TIMEOUT) {
+            break;
+        }
+        g_deskReqPending = false;
+        const int ws = g_deskReqWs.load(std::memory_order_relaxed);
+        if (!g_settings.workspaceBarPreviews || g_overviewShown.load(std::memory_order_relaxed)) {
+            continue;
+        }
+        if (grab(ws)) {
+            // Settle repeat: the first grab can catch komorebi's switch
+            // animation mid-flight or a window still repainting.
+            if (WaitForSingleObject(g_stopEvent, 1500) == WAIT_TIMEOUT &&
+                !g_deskReqPending.load(std::memory_order_relaxed)) {
+                const int nowWs = g_deskFocusedNow.load(std::memory_order_relaxed);
+                grab(nowWs >= 0 ? nowWs : ws);
+            }
+        }
+    }
+    return 0;
 }
 
 void KomorebiFocusWorkspace(int ws) {
@@ -12831,6 +13115,9 @@ void PollWsBarState() {
     }
     if (osdTrigger) {
         TriggerWsOsd(osdWs);
+    }
+    if (g_wsBarData.online) {
+        MaybeRequestFocusCapture(g_wsBarData.focused);
     }
 }
 
@@ -16490,6 +16777,32 @@ class Renderer {
     // File Tray (#33): a shelf for files dragged onto the island. Rows are built
     // from the shared DrawCard primitive so the shelf matches every other
     // dashboard, with the real Explorer icon for each file.
+    // Recreate a card's preview bitmap only when the capture thread stored a
+    // newer frame for that workspace.
+    void RefreshOverviewPreview(int ws) {
+        std::lock_guard lock(g_deskFrameMutex);
+        auto it = g_deskFrames.find(ws);
+        if (it == g_deskFrames.end()) {
+            return;
+        }
+        if (ovPreview_[ws] && ovPreviewVer_[ws] == it->second.version) {
+            return;
+        }
+        ComPtr<ID2D1Bitmap> bmp;
+        if (SUCCEEDED(target_->CreateBitmap(
+                D2D1::SizeU(it->second.w, it->second.h), it->second.px.data(),
+                it->second.stride,
+                D2D1::BitmapProperties(D2D1::PixelFormat(
+                    DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE)),
+                bmp.GetAddressOf()))) {
+            ovPreview_[ws] = std::move(bmp);
+            ovPreviewVer_[ws] = it->second.version;
+        }
+    }
+
+    ComPtr<ID2D1Bitmap> ovPreview_[10];
+    uint64_t ovPreviewVer_[10] = {};
+
     void DrawWorkspaceOverview(D2D1_RECT_F rect, float scale) {
         std::vector<OverviewWin> wins;
         int focused = 0;
@@ -16546,6 +16859,44 @@ class Renderer {
                     WithAlpha(ovAccent, active ? 0.80f : 0.40f), &edge)) && edge) {
                 target_->DrawRoundedRectangle(D2D1::RoundedRect(card, 16.0f * scale, 16.0f * scale),
                                               edge.Get(), 1.6f * scale);
+            }
+            // Real desktop frame as the card background (cover-fit, clipped to
+            // the rounded card), with a light dim so the number and wireframe
+            // keep contrast. Cards without a cached frame stay wireframe-only.
+            bool havePreview = false;
+            if (g_settings.workspaceBarPreviews && i < 10) {
+                RefreshOverviewPreview(i);
+                if (ovPreview_[i]) {
+                    const D2D1_SIZE_F bs = ovPreview_[i]->GetSize();
+                    if (bs.width > 1.0f && bs.height > 1.0f) {
+                        const float s = std::max(cw / bs.width, ch / bs.height);
+                        const float dw = bs.width * s, dh = bs.height * s;
+                        const D2D1_RECT_F dest = D2D1::RectF(
+                            x + (cw - dw) * 0.5f, y + (ch - dh) * 0.5f,
+                            x + (cw + dw) * 0.5f, y + (ch + dh) * 0.5f);
+                        ComPtr<ID2D1RoundedRectangleGeometry> clipGeo;
+                        ID2D1Layer* pvLayer = AcquireLayer();
+                        if (pvLayer &&
+                            SUCCEEDED(d2dFactory_->CreateRoundedRectangleGeometry(
+                                D2D1::RoundedRect(card, 16.0f * scale, 16.0f * scale),
+                                clipGeo.GetAddressOf())) && clipGeo) {
+                            target_->PushLayer(
+                                D2D1::LayerParameters(card, clipGeo.Get(),
+                                                      D2D1_ANTIALIAS_MODE_ALIASED),
+                                pvLayer);
+                            target_->DrawBitmap(ovPreview_[i].Get(), dest);
+                            target_->PopLayer();
+                            havePreview = true;
+                            ComPtr<ID2D1SolidColorBrush> dim;
+                            if (SUCCEEDED(target_->CreateSolidColorBrush(
+                                    WithAlpha(material_.base, active ? 0.26f : 0.16f),
+                                    &dim)) && dim) {
+                                target_->FillRoundedRectangle(
+                                    D2D1::RoundedRect(card, 16.0f * scale, 16.0f * scale), dim.Get());
+                            }
+                        }
+                    }
+                }
             }
             if (dragWin >= 0 && i == hoverCard) {
                 ComPtr<ID2D1SolidColorBrush> zone;
@@ -16615,8 +16966,9 @@ class Renderer {
                 const bool dragged = dragWin >= 0 && static_cast<size_t>(dragWin) == k;
                 ComPtr<ID2D1SolidColorBrush> wb;
                 if (SUCCEEDED(target_->CreateSolidColorBrush(
-                        WithAlpha(ovAccent, dragged ? 0.85f : 0.38f), &wb)) && wb) {
-                    target_->FillRoundedRectangle(D2D1::RoundedRect(r, 5.0f * scale, 5.0f * scale), wb.Get());
+                        WithAlpha(ovAccent, dragged ? 0.95f : 0.75f), &wb)) && wb) {
+                    target_->DrawRoundedRectangle(D2D1::RoundedRect(r, 5.0f * scale, 5.0f * scale),
+                                                  wb.Get(), 1.6f * scale);
                 }
             }
         }
@@ -26611,6 +26963,10 @@ bool StartThreads() {
 #endif
     g_bluetoothThread = CreateThread(nullptr, 0, BluetoothThreadProc, nullptr, 0, nullptr);
     g_wsBarThread = CreateThread(nullptr, 0, WsBarThreadProc, nullptr, 0, nullptr);
+    g_deskReqEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (g_deskReqEvent) {
+        g_deskThread = CreateThread(nullptr, 0, DeskCaptureThreadProc, nullptr, 0, nullptr);
+    }
     SubscribeDndNotification();
 
     return true;
@@ -26631,7 +26987,7 @@ void StopThreads() {
         SetEvent(g_stopEvent);
     }
 
-    HANDLE handles[] = {g_renderThread, g_mediaThread, g_audioThread, g_weatherThread, g_lyricsThread, g_notificationThread, g_keyboardThread, g_mouseThread, g_bluetoothThread, g_wsBarThread};
+    HANDLE handles[] = {g_renderThread, g_mediaThread, g_audioThread, g_weatherThread, g_lyricsThread, g_notificationThread, g_keyboardThread, g_mouseThread, g_bluetoothThread, g_wsBarThread, g_deskThread};
     for (HANDLE handle : handles) {
         if (handle) {
             WaitForSingleObject(handle, 3000);
@@ -26651,6 +27007,12 @@ void StopThreads() {
     g_mouseThreadId = 0;
     g_bluetoothThread = nullptr;
     g_wsBarThread = nullptr;
+    g_deskThread = nullptr;
+
+    if (g_deskReqEvent) {
+        CloseHandle(g_deskReqEvent);
+        g_deskReqEvent = nullptr;
+    }
 
     if (g_stopEvent) {
         CloseHandle(g_stopEvent);
