@@ -1,8 +1,8 @@
 // ==WindhawkMod==
 // @id              dynamic-island-edge
 // @name            Dynamic Island for Windows (Edge Trigger + Shelf)
-// @description     Local patch of dynamic-island-for-windows 1.4.0: screen-edge activation trigger, File Tray shelf on by default, and a configurable komorebi workspace bar edge module (cell sizes, opacity, occupied styles, layout dropdown with tiling/float/monocle toggles, workspace-switch OSD, overview placement, real-desktop workspace previews via DXGI duplication) plus a Gruvbox theme.
-// @version         1.8.0
+// @description     Local patch of dynamic-island-for-windows 1.4.0: screen-edge activation trigger, File Tray shelf on by default, and a configurable komorebi workspace bar edge module (cell sizes, opacity, occupied styles, layout dropdown with tiling/float/monocle toggles, workspace-switch OSD, overview placement with a dedicated 1.5x stage, real-desktop workspace previews via DXGI duplication, CLI overview toggle via a registered window message) plus a Gruvbox theme.
+// @version         1.9.0
 // @author          Himanshu
 // @github          https://github.com/devcode90
 // @include         windhawk.exe
@@ -1939,6 +1939,7 @@ FILETIME g_prevKernelTime = {};
 FILETIME g_prevUserTime = {};
 UINT g_shellHookMessage = 0;
 UINT g_taskbarCreatedMessage = 0;
+UINT g_overviewIpcMessage = 0;    // registered msg toggling the overview, sent by scripts/open-overview.exe
 bool g_brightnessInitialized = false;
 int g_lastBrightness = -1;
 BYTE g_brightnessPowerSource = 255;  // ACLineStatus of the previous sample
@@ -4325,6 +4326,13 @@ POINT ComputeOverlayOrigin(int height, float pillWidth, float* subX) {
 constexpr float kStageContentWidth = 880.0f;   // content px, multiplied by sizeScale
 constexpr float kStageContentHeight = 320.0f;
 
+// While the workspace overview is shown the stage grows to 1.5x of the compact one,
+// so the grid uses a real share of the screen. Read via g_overviewShown in
+// ComputeStageLayout, Render's pill clamp and the tick's overview target size —
+// all three must use the same pair of constants or the content gets clipped.
+constexpr float kOverviewStageWidth = 1320.0f;
+constexpr float kOverviewStageHeight = 480.0f;
+
 // Set to false to force a full repaint every frame (useful if you ever see ghosting).
 constexpr bool kUseDirtyRect = true;
 
@@ -4368,8 +4376,13 @@ StageLayout ComputeStageLayout(const Settings& settings, float pillW, float pill
 
     const RECT work = GetAnchorWorkRect();
     const int workW = work.right - work.left;
-    s.width = static_cast<int>(std::ceil(kStageContentWidth * settings.sizeScale + kRenderPadX * 2.0f));
-    s.height = static_cast<int>(std::ceil(kStageContentHeight * settings.sizeScale + kRenderPadY * 2.0f));
+    const bool ovShownStage = g_overviewShown.load(std::memory_order_relaxed);
+    const float stageContentW =
+        (ovShownStage ? kOverviewStageWidth : kStageContentWidth) * settings.sizeScale;
+    const float stageContentH =
+        (ovShownStage ? kOverviewStageHeight : kStageContentHeight) * settings.sizeScale;
+    s.width = static_cast<int>(std::ceil(stageContentW + kRenderPadX * 2.0f));
+    s.height = static_cast<int>(std::ceil(stageContentH + kRenderPadY * 2.0f));
 
     // Horizontal: the stage is anchored, and the pill sits inside it the same way
     // the old window-per-pill code anchored it on screen.
@@ -14542,8 +14555,11 @@ class Renderer {
         width = std::max(width, 0.0f);
         if (UsesFixedStage(settings)) {
             // A pill can never be bigger than the stage it lives in.
-            width = std::min(width, kStageContentWidth * settings.sizeScale);
-            height = std::min(height, kStageContentHeight * settings.sizeScale);
+            const bool ovShownClamp = g_overviewShown.load(std::memory_order_relaxed);
+            width = std::min(width,
+                             (ovShownClamp ? kOverviewStageWidth : kStageContentWidth) * settings.sizeScale);
+            height = std::min(height,
+                              (ovShownClamp ? kOverviewStageHeight : kStageContentHeight) * settings.sizeScale);
         }
 
         const StageLayout stage = ComputeStageLayout(settings, width, height);
@@ -16861,9 +16877,9 @@ class Renderer {
                                               edge.Get(), 1.6f * scale);
             }
             // Real desktop frame as the card background (cover-fit, clipped to
-            // the rounded card), with a light dim so the number and wireframe
-            // keep contrast. Cards without a cached frame stay wireframe-only.
-            bool havePreview = false;
+            // the rounded card), with a light dim so the number and window
+            // outlines keep contrast. Cards without a cached frame stay
+            // wireframe-only.
             if (g_settings.workspaceBarPreviews && i < 10) {
                 RefreshOverviewPreview(i);
                 if (ovPreview_[i]) {
@@ -16886,7 +16902,6 @@ class Renderer {
                                 pvLayer);
                             target_->DrawBitmap(ovPreview_[i].Get(), dest);
                             target_->PopLayer();
-                            havePreview = true;
                             ComPtr<ID2D1SolidColorBrush> dim;
                             if (SUCCEEDED(target_->CreateSolidColorBrush(
                                     WithAlpha(material_.base, active ? 0.26f : 0.16f),
@@ -25756,6 +25771,23 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         return 0;
     }
 
+    // External trigger for the overview: scripts/open-overview.exe broadcasts
+    // this registered window message (see the CLI helper), so a komorebi/whkd
+    // keybind can open the overview without touching the workspace bar. The
+    // first press opens, a second one dismisses, same as the bar's right click.
+    if (msg == g_overviewIpcMessage && g_overviewIpcMessage != 0) {
+        if (g_overviewOpen.load(std::memory_order_relaxed)) {
+            g_overviewOpen = false;
+            g_overviewPressedWin = -1;
+            g_overviewDragWin = -1;
+            g_layoutDirty = true;
+            OverviewLog("overview closed via IPC toggle");
+        } else {
+            OpenOverviewFromBar();
+        }
+        return 0;
+    }
+
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
@@ -25786,12 +25818,14 @@ DWORD WINAPI RenderThreadProc(void*) {
     g_hwnd = hwnd;
     if (g_shellHookMessage == 0) g_shellHookMessage = RegisterWindowMessageW(L"SHELLHOOK");
     if (g_taskbarCreatedMessage == 0) g_taskbarCreatedMessage = RegisterWindowMessageW(L"TaskbarCreated");
+    if (g_overviewIpcMessage == 0) g_overviewIpcMessage = RegisterWindowMessageW(L"Windhawk.DynamicIslandEdge.ToggleOverview");
     using ChangeWindowMessageFilterEx_t = BOOL(WINAPI*)(HWND, UINT, DWORD, PVOID);
     static auto pChangeWindowMessageFilterEx = reinterpret_cast<ChangeWindowMessageFilterEx_t>(
         GetProcAddress(GetModuleHandleW(L"user32.dll"), "ChangeWindowMessageFilterEx"));
     if (pChangeWindowMessageFilterEx) {
         if (g_shellHookMessage) pChangeWindowMessageFilterEx(hwnd, g_shellHookMessage, 1 /*MSGFLT_ALLOW*/, nullptr);
         if (g_taskbarCreatedMessage) pChangeWindowMessageFilterEx(hwnd, g_taskbarCreatedMessage, 1 /*MSGFLT_ALLOW*/, nullptr);
+        if (g_overviewIpcMessage) pChangeWindowMessageFilterEx(hwnd, g_overviewIpcMessage, 1 /*MSGFLT_ALLOW*/, nullptr);
     } else {
         using ChangeWindowMessageFilter_t = BOOL(WINAPI*)(UINT, DWORD);
         static auto pChangeWindowMessageFilter = reinterpret_cast<ChangeWindowMessageFilter_t>(
@@ -25799,6 +25833,7 @@ DWORD WINAPI RenderThreadProc(void*) {
         if (pChangeWindowMessageFilter) {
             if (g_shellHookMessage) pChangeWindowMessageFilter(g_shellHookMessage, 1 /*MSGFLT_ADD*/);
             if (g_taskbarCreatedMessage) pChangeWindowMessageFilter(g_taskbarCreatedMessage, 1 /*MSGFLT_ADD*/);
+            if (g_overviewIpcMessage) pChangeWindowMessageFilter(g_overviewIpcMessage, 1 /*MSGFLT_ADD*/);
         }
     }
     EnableBlurBehind(hwnd);
@@ -26416,8 +26451,8 @@ DWORD WINAPI RenderThreadProc(void*) {
             const RECT ovWork = GetAnchorWorkRect();
             const float ovMaxW = (ovWork.right - ovWork.left) * 0.94f;
             const float ovMaxH = (ovWork.bottom - ovWork.top) * 0.92f;
-            targetWidth = std::min(2040.0f * g_settings.sizeScale, ovMaxW);
-            targetHeight = std::min(1140.0f * g_settings.sizeScale, ovMaxH);
+            targetWidth = std::min(kOverviewStageWidth * g_settings.sizeScale, ovMaxW);
+            targetHeight = std::min(kOverviewStageHeight * g_settings.sizeScale, ovMaxH);
             secondary.reset();
         }
 

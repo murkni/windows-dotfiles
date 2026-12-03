@@ -32,6 +32,8 @@ win + v          : start "" "C:\Program Files\Hiddify\Hiddify.exe"
 win + c          : "C:\Users\Asus\AppData\Local\Programs\Vicinae\bin\vicinae.exe" "vicinae://launch/clipboard/history?toggle=true"
 # keybinds-helper: Open Keybinds | Открыть этот справочник | Show this helper
 win + oem_2      : start "" "C:\Users\Asus\.config\keybinds-helper\keybinds-helper.exe"
+# keybinds-helper: Workspace overview | Открыть обзор рабочих столов | Open the workspace overview
+win + escape     : start "" "C:\Users\Asus\.config\scripts\open-overview.exe"
 
 # --- Screenshots -----------------------------------------------------------
 # keybinds-helper: Screenshot | Открыть инструмент скриншотов Windows | Open the Windows screenshot tool
