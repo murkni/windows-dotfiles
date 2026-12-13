@@ -45,7 +45,7 @@
     },
     {
       "name": "opencode",
-      "enabled": true,
+      "enabled": false,
       "process": "OpenCode",
       "path": "C:\\Users\\Asus\\AppData\\Local\\Programs\\ai.opencode.desktop\\OpenCode.exe",
       "args": [],

@@ -1,8 +1,8 @@
 // ==WindhawkMod==
 // @id              dynamic-island-edge
 // @name            Dynamic Island for Windows (Edge Trigger + Shelf)
-// @description     Local patch of dynamic-island-for-windows 1.4.0: screen-edge activation trigger, File Tray shelf on by default, and a configurable komorebi workspace bar edge module (cell sizes, opacity, occupied styles, layout dropdown with tiling/float/monocle toggles, workspace-switch OSD, overview placement with a dedicated 1.5x stage, real-desktop workspace previews via DXGI duplication, CLI overview toggle via a registered window message) plus a Gruvbox theme.
-// @version         1.9.0
+// @description     Local patch of dynamic-island-for-windows 1.4.0: screen-edge activation trigger, File Tray shelf on by default, and a configurable komorebi workspace bar edge module (cell sizes, opacity, occupied styles, layout dropdown with tiling/float/monocle toggles, workspace-switch OSD, overview placement with a dedicated 1.5x stage, real-desktop workspace previews assembled from per-window PrintWindow captures, overview drag-to-move that rewrites komorebi state and applies it over the socket so the move is invisible (no focus change, no workspace switching; focused-selection fallback), per-card app icons, ESC close, CLI overview toggle via a registered window message) plus a Gruvbox theme.
+// @version         1.16.3
 // @author          Himanshu
 // @github          https://github.com/devcode90
 // @include         windhawk.exe
@@ -298,6 +298,21 @@ We love community contributions! To ensure high-quality updates, please follow t
       - island: Inside the island (default)
       - center: Center of the screen
       - from-bar: Grows out of the bar
+  - OverviewRadius: 14
+    $name: Overview outer corner radius
+    $description: 0 to 44. Corner radius of the overview panel itself, used when the overview shape is Rounded. The panel can be shorter than twice this, so the effective radius is clamped to half its height.
+  - OverviewShape: pill
+    $name: Overview shape
+    $options:
+      - pill: Pill (full radius)
+      - rounded: Rounded
+      - square: Square
+  - OverviewCardRadius: 16
+    $name: Overview card corner radius
+    $description: 0 to 32. Corner radius of the 10 workspace cards (fill, outline, thumbnail clip and dim layer), clamped to half the card's short side. The drag ghost and the dragged tile's accent outline follow it too.
+  - OverviewBackgroundOpacity: 100
+    $name: Overview background transparency
+    $description: 0 to 100. Opacity of the overview panel's own background while the grid is on screen. Lower values let the desktop show through the panel; cards, text and thumbnails keep their normal colors. Same idea as the island's Pill transparency and the bar's Background transparency.
   $name: Workspace Bar (edge module)
 - Behavior:
   - AlwaysOnTop: true
@@ -744,6 +759,7 @@ We love community contributions! To ensure high-quality updates, please follow t
 #include <cwchar>
 #include <cstring>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -1421,6 +1437,10 @@ struct Settings {
     int workspaceBarBlur = 0;                // WorkspaceBar.Blur: 0 off, 1 blur, 2 acrylic
     bool workspaceBarPreviews = true;        // WorkspaceBar.Previews (overview desktop frames)
     OverviewPosition overviewPosition = OverviewPosition::Island;
+    std::wstring overviewShape = L"pill";     // WorkspaceBar.OverviewShape
+    int overviewOuterRadius = 14;             // WorkspaceBar.OverviewRadius, pill default = full
+    int overviewCardRadius = 16;              // WorkspaceBar.OverviewCardRadius
+    float overviewBgOpacity = 1.0f;           // WorkspaceBar.OverviewBackgroundOpacity, 0..1
     float backdropFillAlpha = 0.45f;  // how opaque the pill's own fill stays
 
     // ── Clock / date presentation (#61) ──────────────────────────────────────
@@ -3328,6 +3348,14 @@ void LoadSettings() {
         } else {
             next.overviewPosition = OverviewPosition::Island;
         }
+        next.overviewShape = GetStringSettingWithFallback(L"WorkspaceBar.OverviewShape", L"Modules.WorkspaceOverviewShape");
+        if (next.overviewShape.empty()) next.overviewShape = L"pill";
+        const std::wstring ovr = GetStringSettingWithFallback(L"WorkspaceBar.OverviewRadius", L"Modules.WorkspaceOverviewRadius");
+        next.overviewOuterRadius = ClampInt(ovr.empty() ? 14 : _wtoi(ovr.c_str()), 0, 44);
+        const std::wstring ocr = GetStringSettingWithFallback(L"WorkspaceBar.OverviewCardRadius", L"Modules.WorkspaceOverviewCardRadius");
+        next.overviewCardRadius = ClampInt(ocr.empty() ? 16 : _wtoi(ocr.c_str()), 0, 32);
+        const std::wstring obo = GetStringSettingWithFallback(L"WorkspaceBar.OverviewBackgroundOpacity", L"Modules.WorkspaceOverviewBackgroundOpacity");
+        next.overviewBgOpacity = obo.empty() ? 1.0f : Clamp(_wtoi(obo.c_str()) / 100.0f, 0.0f, 1.0f);
     }
     next.backdropFillAlpha = Clamp(Wh_GetIntSetting(L"Themes.BackdropFillOpacity") / 100.0f, 0.0f, 1.0f);
 
@@ -12253,6 +12281,47 @@ std::atomic<long> g_overviewPressY{0};
 std::atomic<long> g_overviewDragX{0};
 std::atomic<long> g_overviewDragY{0};
 std::atomic<int64_t> g_overviewLastPoll{0};
+// Set while a detached worker runs the komorebic move chain; the overlay
+// ignores presses and card clicks until it clears, so no second move can
+// interleave with a focus-cycling sequence.
+// komorebi 0.1.41's CLI can only move the FOCUSED window (no command or socket
+// operation takes an hwnd; verified against `komorebic socket-schema` and the
+// upstream source), and focusing a hidden workspace makes komorebi show it.
+// The socket does however accept ApplyState — a wholesale state replacement
+// (its session-restore path), verified live to take effect and re-tile without
+// touching focus. So the primary move is: `komorebic state` -> remove the
+// window from its workspace containers, append it to the target -> ApplyState.
+// Zero focus changes, zero visible switching; the worker runs it through
+// scripts/komorebi-move-window.js (node for the JSON, pwsh for the Unix
+// socket). If that fails, the old focused-selection chain below runs as a
+// fallback: it necessarily peeks the source workspace, but restores the user's
+// workspace afterwards.
+std::atomic<bool> g_overviewMoving{false};
+// hwnd of the pressed thumbnail, captured at button-down. Polls rewrite
+// g_overviewWins while a drag is in flight, so the drop resolves the window
+// by handle instead of trusting the stale vector index.
+std::atomic<unsigned long long> g_overviewDragHwnd{0};
+
+// ESC closes the zoomed overview. The overlay window is not activated, so the
+// key is caught with a low-level hook reconciled by the render tick, the same
+// pattern the workspace-bar menu uses. Installed/uninstalled on the render
+// thread, which pumps messages.
+void OverviewLog(const char* fmt, ...);
+HHOOK g_overviewEscHook = nullptr;
+
+LRESULT CALLBACK OverviewEscHookProc(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN)) {
+        const KBDLLHOOKSTRUCT* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lp);
+        if (k && k->vkCode == VK_ESCAPE && g_overviewOpen.load(std::memory_order_relaxed)) {
+            g_overviewOpen = false;
+            g_overviewPressedWin = -1;
+            g_overviewDragWin = -1;
+            g_layoutDirty = true;
+            OverviewLog("overview closed via ESC");
+        }
+    }
+    return CallNextHookEx(nullptr, code, wp, lp);
+}
 
 void OverviewLog(const char* fmt, ...) {
     char path[MAX_PATH] = {};
@@ -12326,12 +12395,13 @@ std::string RunCapture(const std::wstring& cmdLine) {
     return out;
 }
 
-// Defined with the desktop frame cache below; the state parsers call it on
-// every poll so workspace previews track focus changes.
-void MaybeRequestFocusCapture(int focused);
+// Defined below with the thumbnail cache; feed both state parsers so window
+// row signatures stay current and changed windows get re-shot.
+void UpdateDeskSignatures(const std::string& raw);
 
 void PollOverviewSnapshot() {
     const std::string raw = RunCapture(std::wstring(L"cmd.exe /c \"") + kOverviewScript + L"\"");
+    UpdateDeskSignatures(raw);
     std::vector<OverviewWin> wins;
     int focused = 0;
     float monW = 1920.0f, monH = 1080.0f;
@@ -12369,275 +12439,333 @@ void PollOverviewSnapshot() {
     g_overviewFocused = focused;
     g_overviewMonW = monW;
     g_overviewMonH = monH;
-    MaybeRequestFocusCapture(focused);
 }
 
-// ── Desktop frame cache (real workspace previews) ────────────────────────────
-// Windows only renders the focused desktop, so the honest "what does the
-// workspace actually look like" is the last frame that was physically on the
-// monitor while it was focused. A background thread duplicates the primary
-// monitor through DXGI desktop duplication (silent, no consent UI, unlike
-// Windows.Graphics.Capture on this OS) and caches one frame per komorebi
-// workspace. The state parsers request a capture whenever the focused index
-// changes plus a 5 s refresh; the overview cards draw the cache. Workspaces
-// never visited since load fall back to the wireframe.
-struct DeskFrame {
+// ── Per-window thumbnail cache (real workspace previews) ─────────────────────
+// Windows never composes an unfocused desktop, but DWM keeps a live redirection
+// surface for every window that has been shown at least once. PrintWindow with
+// PW_RENDERFULLCONTENT pulls exactly that surface per window (the same source
+// Task View uses), so a card is assembled on the fly from the tiles komorebi
+// reports - no screen capture, no focus change, no flash, and a moved window
+// lands on the destination card the moment the layout signature updates, even
+// for workspaces never visited since load. A worker thread fills the cache;
+// the state parsers queue requests whenever a window's row (membership,
+// rect) changes, plus a slow heartbeat for the focused workspace so its tiles
+// track painting. Windows that refuse to render (protected content) keep the
+// card on the wireframe fallback.
+struct WinThumb {
     uint32_t w = 0, h = 0, stride = 0;
-    std::vector<uint8_t> px;  // BGRA, top-down
-    uint64_t version = 0;     // bumped on every stored frame
+    std::vector<uint8_t> px;  // BGRA, top-down, capped at 960 px per side
+    uint64_t sig = 0;         // WIN-row signature these pixels were shot for
+    uint64_t version = 0;     // bumped on every stored capture
+    uint64_t lastCap = 0;     // GetTickCount64 at capture
 };
-std::mutex g_deskFrameMutex;
-std::unordered_map<int, DeskFrame> g_deskFrames;  // komorebi ws index -> last frame
+std::mutex g_deskFrameMutex;                    // guards the thumb cache + queue
+std::unordered_map<uint64_t, WinThumb> g_thumbs;  // hwnd -> last pixels
 std::atomic<uint64_t> g_deskFrameGen{0};
-std::atomic<int> g_deskFocusedNow{-1};   // last focused ws seen by the pollers
-std::atomic<int> g_deskLastReqWs{-1};
-std::atomic<uint64_t> g_deskLastReqTick{0};
-std::atomic<bool> g_deskReqPending{false};
-std::atomic<int> g_deskReqWs{-1};
-HANDLE g_deskReqEvent = nullptr;
+std::vector<uint64_t> g_thumbQueue;     // FIFO of hwnds awaiting capture
+std::set<uint64_t> g_thumbQueued;       // dedup set for the queue
+HANDLE g_deskReqEvent = nullptr;        // signaled when the queue gains work
 HANDLE g_deskThread = nullptr;
 
-typedef HRESULT(WINAPI* PFN_D3D11CreateDevice)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE,
-                                               UINT, const D3D_FEATURE_LEVEL*, UINT, UINT,
-                                               ID3D11Device**, D3D_FEATURE_LEVEL*,
-                                               ID3D11DeviceContext**);
-typedef HRESULT(WINAPI* PFN_CreateDXGIFactory1)(REFIID riid, void** ppv);
+// Last seen WIN-row signature per live window. Guarded by g_overviewMutex;
+// a row whose signature changed queues a re-shoot of that window.
+std::unordered_map<uint64_t, uint64_t> g_rowSig;
 
-void RequestDeskCapture(int ws) {
-    if (ws < 0) {
+// FNV-1a over each WIN row (exe name, workspace, rect). Both state parsers
+// call it so g_rowSig stays current whether or not the overview is open.
+// Rows whose signature changed and (on a heartbeat) every window of the
+// focused workspace get queued for thumbnail capture.
+void RequestThumb(uint64_t hwnd, bool front);
+void UpdateDeskSignatures(const std::string& raw) {
+    std::unordered_map<uint64_t, uint64_t> rowSig;  // hwnd -> WIN-row signature
+    std::vector<uint64_t> wsWins[10];               // hwnds per workspace
+    int focused = -1;
+    size_t pos = 0;
+    while (pos < raw.size()) {
+        size_t eol = raw.find('\n', pos);
+        if (eol == std::string::npos) {
+            eol = raw.size();
+        }
+        const std::string line = raw.substr(pos, eol - pos);
+        pos = eol + 1;
+        if (line.rfind("FOCUSED ", 0) == 0) {
+            focused = atoi(line.c_str() + 8);
+            continue;
+        }
+        if (line.rfind("WIN ", 0) != 0) {
+            continue;
+        }
+        int ws = -1, l = 0, tp = 0, r = 0, b = 0;
+        unsigned long long hwnd = 0;
+        char exe[260] = {};
+        if (sscanf_s(line.c_str(), "WIN %d %llu %d %d %d %d %259s", &ws, &hwnd, &l, &tp, &r, &b,
+                     exe, (unsigned)sizeof(exe)) >= 7 &&
+            ws >= 0 && ws < 10) {
+            uint64_t x = 1469598103934665603ULL;
+            auto mix = [&x](uint64_t v) { x = (x ^ v) * 1099511628211ULL; };
+            for (const char* p = exe; *p; ++p) {
+                mix(*p >= 'A' && *p <= 'Z' ? static_cast<unsigned char>(*p + 32)
+                                           : static_cast<unsigned char>(*p));
+            }
+            mix(hwnd);
+            mix(static_cast<uint64_t>(ws));
+            mix(static_cast<uint64_t>(l));
+            mix(static_cast<uint64_t>(tp));
+            mix(static_cast<uint64_t>(r));
+            mix(static_cast<uint64_t>(b));
+            rowSig[hwnd] = x;
+            wsWins[ws].push_back(hwnd);
+        }
+    }
+    std::vector<uint64_t> requests;
+    static uint64_t heartbeatTick = 0;  // render-agnostic; pollers are serialized
+    const uint64_t now = GetTickCount64();
+    const bool live = focused >= 0 && now - heartbeatTick >= 1500;
+    std::set<uint64_t> focusSet;
+    if (focused >= 0) {
+        focusSet.insert(wsWins[focused].begin(), wsWins[focused].end());
+    }
+    {
+        std::lock_guard lock(g_overviewMutex);
+        std::set<uint64_t> seen;
+        static std::unordered_map<uint64_t, uint64_t> rowChanged;  // hwnd -> tick of last row change
+        for (const auto& [hwnd, sig] : rowSig) {
+            seen.insert(hwnd);
+            auto old = g_rowSig.find(hwnd);
+            const bool changed = old == g_rowSig.end() || old->second != sig;
+            bool want = changed;
+            if (changed) {
+                rowChanged[hwnd] = now;
+            }
+            // Right after a move PrintWindow can transiently hand back an empty
+            // or not-yet-repainted surface, and the capture is dropped. For 5 s
+            // after a row changes, keep re-queueing until a thumbnail matching
+            // the current signature exists.
+            if (!want) {
+                auto rc = rowChanged.find(hwnd);
+                if (rc != rowChanged.end() && now - rc->second < 5000) {
+                    std::lock_guard tl(g_deskFrameMutex);  // nested under the overview lock: allowed order
+                    auto tit = g_thumbs.find(hwnd);
+                    want = tit == g_thumbs.end() || tit->second.sig != sig;
+                }
+            }
+            // Heartbeat: the visible workspace keeps painting, refresh its
+            // tiles slowly even when no row changed.
+            if (!want && live && focusSet.count(hwnd)) {
+                want = true;
+            }
+            if (want) {
+                requests.push_back(hwnd);
+            }
+            g_rowSig[hwnd] = sig;
+        }
+        if (live) {
+            heartbeatTick = now;
+        }
+        for (auto it = g_rowSig.begin(); it != g_rowSig.end();) {
+            if (!seen.count(it->first)) {
+                it = g_rowSig.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto it = rowChanged.begin(); it != rowChanged.end();) {
+            if (!seen.count(it->first) || now - it->second >= 5000) {
+                it = rowChanged.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    for (uint64_t hwnd : requests) {
+        RequestThumb(hwnd, focusSet.count(hwnd) != 0);
+    }
+}
+
+// Copy a sub-rect of one BGRA buffer into another, nearest-neighbour
+// resampled. Both rects are in pixel coordinates of their own buffer; parts
+// outside the destination are clipped away.
+void BlitScaled(const std::vector<uint8_t>& srcPx, uint32_t srcStride, RECT src,
+                std::vector<uint8_t>& dstPx, uint32_t dstW, uint32_t dstH,
+                uint32_t dstStride, RECT dst) {
+    const int sx0 = std::max<long>(0, src.left), sy0 = std::max<long>(0, src.top);
+    const int sx1 = std::min<long>((long)srcStride / 4, src.right);
+    const int sy1 = std::min<long>((long)(srcPx.size() / srcStride), src.bottom);
+    int dx0 = std::max<long>(0, dst.left), dy0 = std::max<long>(0, dst.top);
+    const int dx1 = std::min<long>((long)dstW, dst.right);
+    const int dy1 = std::min<long>((long)dstH, dst.bottom);
+    const int sw = sx1 - sx0, sh = sy1 - sy0;
+    const int dw = dx1 - dx0, dh = dy1 - dy0;
+    if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) {
         return;
     }
-    g_deskReqWs = ws;
-    g_deskReqPending = true;
+    const int offx = dx0 - std::max<long>(0, dst.left);
+    const int offy = dy0 - std::max<long>(0, dst.top);
+    for (int y = 0; y < dh; ++y) {
+        const int syi = std::min(sh - 1, (int)((long long)(y + offy) * sh / dh));
+        const uint8_t* srow = srcPx.data() + (size_t)(sy0 + syi) * srcStride + (size_t)sx0 * 4;
+        uint8_t* drow = dstPx.data() + (size_t)(dy0 + y) * dstStride + (size_t)dx0 * 4;
+        for (int x = 0; x < dw; ++x) {
+            const int sxi = std::min(sw - 1, (int)((long long)(x + offx) * sw / dw));
+            memcpy(drow + (size_t)x * 4, srow + (size_t)sxi * 4, 4);
+        }
+    }
+}
+
+// Queue one window for thumbnail capture. Front requests jump ahead of the
+// backlog so the focused workspace and fresh moves paint first.
+void RequestThumb(uint64_t hwnd, bool front) {
+    std::lock_guard lock(g_deskFrameMutex);
+    if (!g_thumbQueued.insert(hwnd).second) {
+        return;
+    }
+    if (front) {
+        g_thumbQueue.insert(g_thumbQueue.begin(), hwnd);
+    } else {
+        g_thumbQueue.push_back(hwnd);
+    }
     if (g_deskReqEvent) {
         SetEvent(g_deskReqEvent);
     }
 }
 
-// Called from the bar 700 ms poll and the island overview poll. Skipped while
-// the overview is on screen, so a card can never screenshot the grid itself.
-void MaybeRequestFocusCapture(int focused) {
-    if (!g_settings.workspaceBarPreviews || focused < 0) {
+#ifndef PW_RENDERFULLCONTENT
+#define PW_RENDERFULLCONTENT 0x00000002
+#endif
+
+// DWM keeps a redirection surface for every window that has been shown;
+// PrintWindow with PW_RENDERFULLCONTENT renders that surface (falling back to
+// a WM_PRINT pass for older paths) without touching focus, visibility or the
+// screen. The result is halved down to ~960 px and cached per hwnd.
+void CaptureWindowThumb(uint64_t hwnd64) {
+    HWND hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwnd64));
+    if (!hwnd || !IsWindow(hwnd)) {
         return;
     }
-    g_deskFocusedNow.store(focused, std::memory_order_relaxed);
-    if (g_overviewShown.load(std::memory_order_relaxed)) {
+    RECT rc = {};
+    if (!GetWindowRect(hwnd, &rc)) {
         return;
     }
-    const uint64_t now = GetTickCount64();
-    const int prev = g_deskLastReqWs.exchange(focused, std::memory_order_relaxed);
-    if (prev != focused || now - g_deskLastReqTick.load(std::memory_order_relaxed) >= 5000) {
-        g_deskLastReqTick.store(now, std::memory_order_relaxed);
-        RequestDeskCapture(focused);
+    const int ww = rc.right - rc.left, wh = rc.bottom - rc.top;
+    if (ww < 8 || wh < 8 || ww > 8192 || wh > 8192) {
+        return;
+    }
+    HDC screen = GetDC(nullptr);
+    BITMAPINFO bi = {};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = ww;
+    bi.bmiHeader.biHeight = -wh;  // top-down
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    HBITMAP dib = screen ? CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0)
+                         : nullptr;
+    HDC mem = screen ? CreateCompatibleDC(screen) : nullptr;
+    bool got = false;
+    std::vector<uint8_t> full;
+    if (dib && mem && bits) {
+        HGDIOBJ old = SelectObject(mem, dib);
+        if (PrintWindow(hwnd, mem, PW_RENDERFULLCONTENT)) {
+            const uint8_t* b = static_cast<const uint8_t*>(bits);
+            for (size_t i = 0; i + 2 < (size_t)ww * wh * 4; i += 16384) {
+                if (b[i] | b[i + 1] | b[i + 2]) {
+                    got = true;
+                    break;
+                }
+            }
+            if (got) {
+                full.assign(b, b + (size_t)ww * wh * 4);
+            }
+        }
+        SelectObject(mem, old);
+    }
+    if (mem) {
+        DeleteDC(mem);
+    }
+    if (dib) {
+        DeleteObject(dib);
+    }
+    if (screen) {
+        ReleaseDC(nullptr, screen);
+    }
+    if (!got) {
+        return;
+    }
+    uint32_t w = (uint32_t)ww, h = (uint32_t)wh;
+    while (w > 960 || h > 960) {
+        w = (w + 1) / 2;
+        h = (h + 1) / 2;
+    }
+    std::vector<uint8_t> px;
+    uint32_t stride = 0;
+    if (w == (uint32_t)ww && h == (uint32_t)wh) {
+        stride = (uint32_t)ww * 4;
+        px = std::move(full);
+    } else {
+        stride = w * 4;
+        px.resize((size_t)stride * h);
+        BlitScaled(full, (uint32_t)ww * 4, RECT{0, 0, ww, wh}, px, w, h, stride,
+                   RECT{0, 0, (LONG)w, (LONG)h});
+    }
+    uint64_t row = 0;
+    {
+        std::lock_guard sl(g_overviewMutex);
+        auto it = g_rowSig.find(hwnd64);
+        if (it != g_rowSig.end()) {
+            row = it->second;
+        }
+    }
+    std::lock_guard lock(g_deskFrameMutex);
+    WinThumb& t = g_thumbs[hwnd64];
+    t.w = w;
+    t.h = h;
+    t.stride = stride;
+    t.px = std::move(px);
+    t.sig = row;
+    t.lastCap = GetTickCount64();
+    t.version = g_deskFrameGen.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (g_thumbs.size() > 128) {
+        uint64_t oldest = 0;
+        uint64_t oldestHwnd = 0;
+        for (const auto& [k, v] : g_thumbs) {
+            if (!oldest || v.lastCap < oldest) {
+                oldest = v.lastCap;
+                oldestHwnd = k;
+            }
+        }
+        if (oldestHwnd) {
+            g_thumbs.erase(oldestHwnd);
+        }
     }
 }
 
+// Worker: drains the thumbnail queue with PrintWindow captures. Runs always;
+// idle waits on the request event. Unlike a screen grab this is independent
+// of what is visible, so it keeps working while the overview is on screen -
+// that is exactly when a drop must repaint the cards.
 DWORD WINAPI DeskCaptureThreadProc(void*) {
-    // Load dynamically: the mod must keep linking with whatever the Windhawk
-    // toolchain provides; d3d11/dxgi presence is the only hard requirement and
-    // their absence simply disables previews.
-    HMODULE d3d11 = LoadLibraryW(L"d3d11.dll");
-    HMODULE dxgi = LoadLibraryW(L"dxgi.dll");
-    if (!d3d11 || !dxgi) {
-        return 0;
-    }
-    auto pCreateDevice = reinterpret_cast<PFN_D3D11CreateDevice>(
-        GetProcAddress(d3d11, "D3D11CreateDevice"));
-    auto pCreateFactory = reinterpret_cast<PFN_CreateDXGIFactory1>(
-        GetProcAddress(dxgi, "CreateDXGIFactory1"));
-    if (!pCreateDevice || !pCreateFactory) {
-        return 0;
-    }
-    ComPtr<IDXGIFactory1> factory;
-    if (FAILED(pCreateFactory(__uuidof(IDXGIFactory1),
-                              reinterpret_cast<void**>(factory.GetAddressOf())))) {
-        return 0;
-    }
-
-    // Match the duplication output to the primary monitor ("\\.\DISPLAY1") so
-    // Optimus/multi-adapter setups pick the surface the user actually sees.
-    wchar_t primaryName[320] = {};
-    {
-        MONITORINFOEXW mi = {};
-        mi.cbSize = sizeof(mi);
-        HMONITOR hm = MonitorFromWindow(GetShellWindow(), MONITOR_DEFAULTTOPRIMARY);
-        if (hm && GetMonitorInfoW(hm, &mi)) {
-            wcscpy_s(primaryName, mi.szDevice);
-        }
-    }
-
-    ComPtr<ID3D11Device> device;
-    ComPtr<ID3D11DeviceContext> ctx;
-    ComPtr<IDXGIOutputDuplication> dup;
-    ComPtr<ID3D11Texture2D> staging;
-
-    auto ensureDevice = [&]() -> bool {
-        if (device) {
-            return true;
-        }
-        ComPtr<IDXGIAdapter1> adapter;
-        if (FAILED(factory->EnumAdapters1(0, &adapter))) {
-            return false;
-        }
-        D3D_FEATURE_LEVEL got = {};
-        if (FAILED(pCreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0,
-                                nullptr, 0, D3D11_SDK_VERSION, device.GetAddressOf(),
-                                &got, ctx.GetAddressOf()))) {
-            device.Reset();
-            ctx.Reset();
-            return false;
-        }
-        return true;
-    };
-
-    auto ensureDuplication = [&]() -> bool {
-        if (dup) {
-            return true;
-        }
-        if (!ensureDevice()) {
-            return false;
-        }
-        ComPtr<IDXGIAdapter1> adapter;
-        if (FAILED(factory->EnumAdapters1(0, &adapter))) {
-            return false;
-        }
-        ComPtr<IDXGIOutput1> out1;
-        for (UINT oi = 0; !out1; ++oi) {
-            ComPtr<IDXGIOutput> out;
-            if (FAILED(adapter->EnumOutputs(oi, &out))) {
-                break;
-            }
-            DXGI_OUTPUT_DESC od = {};
-            out->GetDesc(&od);
-            if (!primaryName[0] || _wcsicmp(od.DeviceName, primaryName) == 0) {
-                out.As(&out1);
-            }
-        }
-        if (!out1) {
-            ComPtr<IDXGIOutput> out0;
-            if (SUCCEEDED(adapter->EnumOutputs(0, &out0))) {
-                out0.As(&out1);
-            }
-        }
-        if (!out1) {
-            return false;
-        }
-        if (FAILED(out1->DuplicateOutput(device.Get(), &dup))) {
-            dup.Reset();  // secure desktop, RDP, driver quirk: retry next request
-            return false;
-        }
-        staging.Reset();
-        return true;
-    };
-
-    auto grab = [&](int ws) -> bool {
-        if (!ensureDuplication()) {
-            return false;
-        }
-        DXGI_OUTDUPL_FRAME_INFO fi = {};
-        ComPtr<IDXGIResource> res;
-        const HRESULT hr = dup->AcquireNextFrame(250, &fi, &res);
-        if (hr == DXGI_ERROR_ACCESS_LOST) {
-            dup.Reset();
-            staging.Reset();
-            return false;
-        }
-        if (FAILED(hr)) {
-            return false;  // timeout: the screen is unchanged, cache stays truthful
-        }
-        ComPtr<ID3D11Texture2D> desktop;
-        if (FAILED(res.As(&desktop))) {
-            dup->ReleaseFrame();
-            return false;
-        }
-        D3D11_TEXTURE2D_DESC dd = {};
-        desktop->GetDesc(&dd);
-        D3D11_TEXTURE2D_DESC sd = {};
-        sd.Width = dd.Width;
-        sd.Height = dd.Height;
-        sd.MipLevels = 1;
-        sd.ArraySize = 1;
-        sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        sd.SampleDesc.Count = 1;
-        sd.Usage = D3D11_USAGE_STAGING;
-        sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        if (staging) {
-            D3D11_TEXTURE2D_DESC cur = {};
-            staging->GetDesc(&cur);
-            if (cur.Width != sd.Width || cur.Height != sd.Height) {
-                staging.Reset();
-            }
-        }
-        if (!staging && FAILED(device->CreateTexture2D(&sd, nullptr, &staging))) {
-            dup->ReleaseFrame();
-            return false;
-        }
-        ctx->CopyResource(staging.Get(), desktop.Get());
-        D3D11_MAPPED_SUBRESOURCE ms = {};
-        if (FAILED(ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &ms))) {
-            dup->ReleaseFrame();
-            return false;
-        }
-        // Cap the cache at 1080p-equivalent; cards are a few hundred px wide.
-        uint32_t w = dd.Width, h = dd.Height;
-        while (w > 1920 || h > 1080) {
-            w = (w + 1) / 2;
-            h = (h + 1) / 2;
-        }
-        std::vector<uint8_t> px;
-        uint32_t stride = 0;
-        const uint8_t* src = static_cast<const uint8_t*>(ms.pData);
-        if (w == dd.Width && h == dd.Height) {
-            stride = ms.RowPitch;
-            px.assign(src, src + static_cast<size_t>(stride) * h);
-        } else {
-            stride = w * 4;
-            px.resize(static_cast<size_t>(stride) * h);
-            for (uint32_t y = 0; y < h; ++y) {
-                const uint32_t sy = std::min(y * 2, dd.Height - 1);
-                const uint8_t* srow = src + static_cast<size_t>(sy) * ms.RowPitch;
-                uint8_t* drow = px.data() + static_cast<size_t>(y) * stride;
-                for (uint32_t x = 0; x < w; ++x) {
-                    const uint32_t sx = std::min(x * 2, dd.Width - 1) * 4;
-                    drow[x * 4 + 0] = srow[sx + 0];
-                    drow[x * 4 + 1] = srow[sx + 1];
-                    drow[x * 4 + 2] = srow[sx + 2];
-                    drow[x * 4 + 3] = 255;
-                }
-            }
-        }
-        ctx->Unmap(staging.Get(), 0);
-        dup->ReleaseFrame();
-        DeskFrame f;
-        f.w = w;
-        f.h = h;
-        f.stride = stride;
-        f.px = std::move(px);
-        f.version = g_deskFrameGen.fetch_add(1, std::memory_order_relaxed) + 1;
-        std::lock_guard lock(g_deskFrameMutex);
-        g_deskFrames[ws] = std::move(f);
-        return true;
-    };
-
-    while (WaitForSingleObject(g_stopEvent, 0) == WAIT_TIMEOUT) {
+    for (;;) {
         HANDLE waits[] = {g_stopEvent, g_deskReqEvent};
         WaitForMultipleObjects(2, waits, FALSE, INFINITE);
         if (WaitForSingleObject(g_stopEvent, 0) != WAIT_TIMEOUT) {
             break;
         }
-        g_deskReqPending = false;
-        const int ws = g_deskReqWs.load(std::memory_order_relaxed);
-        if (!g_settings.workspaceBarPreviews || g_overviewShown.load(std::memory_order_relaxed)) {
-            continue;
-        }
-        if (grab(ws)) {
-            // Settle repeat: the first grab can catch komorebi's switch
-            // animation mid-flight or a window still repainting.
-            if (WaitForSingleObject(g_stopEvent, 1500) == WAIT_TIMEOUT &&
-                !g_deskReqPending.load(std::memory_order_relaxed)) {
-                const int nowWs = g_deskFocusedNow.load(std::memory_order_relaxed);
-                grab(nowWs >= 0 ? nowWs : ws);
+        for (;;) {
+            uint64_t hwnd = 0;
+            {
+                std::lock_guard lock(g_deskFrameMutex);
+                if (g_thumbQueue.empty()) {
+                    break;
+                }
+                hwnd = g_thumbQueue.front();
+                g_thumbQueue.erase(g_thumbQueue.begin());
+                g_thumbQueued.erase(hwnd);
             }
+            if (!g_settings.workspaceBarPreviews) {
+                continue;
+            }
+            CaptureWindowThumb(hwnd);
         }
     }
     return 0;
@@ -12680,16 +12808,197 @@ void KomorebiSetWorkspaceTiling(int ws, bool enable) {
     }
 }
 
-void KomorebiMoveWindow(int fromWs, const std::wstring& exe, int toWs, int backWs) {
-    wchar_t buf[400];
-    swprintf_s(buf, L"\"%s\" focus-workspace %d", kKomorebicPath, fromWs);
+// komorebic only ever acts on the focused window, and eager-focus selects
+// "the first managed window matching this exe" - with the same application
+// open on several workspaces that moves the wrong window. Instead switch to
+// the window's workspace and cycle focus until the foreground window is
+// exactly the dragged hwnd; if that cannot be verified, abort rather than
+// shuffling an innocent window. Afterwards confirm against komorebi's own
+// rows that the window really landed on the target workspace, because the
+// CLI reports acceptance long before the state settles. Runs on a worker
+// thread: each command spawns a hidden process.
+bool OverviewRowOnWorkspace(uint64_t hwnd, int ws) {
+    std::lock_guard lock(g_overviewMutex);
+    for (const OverviewWin& w : g_overviewWins) {
+        if (w.hwnd == hwnd) {
+            return w.ws == ws;
+        }
+    }
+    return false;
+}
+
+// Primary move: scripts/komorebi-move-window.js rewrites `komorebic state`
+// (window moved between workspace containers) and sends ApplyState over
+// komorebi's Unix socket, so komorebi never touches focus and no workspace
+// visibly switches. Node does the JSON; the script shells out to pwsh for the
+// socket because this Windows build rejects AF_UNIX from node.
+bool KomorebiMoveWindowByState(uint64_t hwnd, int fromWs, int toWs) {
+    static const wchar_t* kNodePath = L"C:\\Program Files\\nodejs\\node.exe";
+    static const wchar_t* kMoveScript =
+        L"C:\\Users\\Asus\\.config\\scripts\\komorebi-move-window.js";
+    if (GetFileAttributesW(kNodePath) == INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesW(kMoveScript) == INVALID_FILE_ATTRIBUTES) {
+        return false;
+    }
+    wchar_t buf[320];
+    swprintf_s(buf, L"\"%s\" \"%s\" %llu %d %d", kNodePath, kMoveScript,
+               (unsigned long long)hwnd, fromWs, toWs);
     RunHiddenProcess(buf);
-    swprintf_s(buf, L"\"%s\" eager-focus %s", kKomorebicPath, exe.c_str());
-    RunHiddenProcess(buf);
-    swprintf_s(buf, L"\"%s\" send-to-workspace %d", kKomorebicPath, toWs);
-    RunHiddenProcess(buf);
-    swprintf_s(buf, L"\"%s\" focus-workspace %d", kKomorebicPath, backWs);
-    RunHiddenProcess(buf);
+    // komorebi applies the state asynchronously; the snapshot poll is both the
+    // confirmation and the card repaint.
+    for (int i = 0; i < 8; ++i) {
+        PollOverviewSnapshot();
+        if (OverviewRowOnWorkspace(hwnd, toWs)) {
+            return true;
+        }
+        if (i < 7) {
+            Sleep(80);
+        }
+    }
+    return OverviewRowOnWorkspace(hwnd, toWs);
+}
+
+// Fallback for when the state-apply move fails. komorebi can only move the
+// focused window, so this chain necessarily shows the source workspace for its
+// duration; it restores the user's workspace before returning.
+void KomorebiMoveWindowByFocus(uint64_t hwnd, int fromWs, int toWs, int backWs) {
+    HWND target = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwnd));
+    const bool peek = fromWs != backWs;
+    const ULONGLONG deadline = GetTickCount64() + 4000;
+    bool landed = false;
+    for (int attempt = 0; attempt < 2 && !landed; ++attempt) {
+        if (peek) {
+            KomorebiFocusWorkspace(fromWs);
+        }
+        bool selected = false;
+        for (int step = 0; step < 20 && !selected; ++step) {
+            if (GetForegroundWindow() == target) {
+                selected = true;
+                break;
+            }
+            if (GetTickCount64() > deadline) {
+                break;
+            }
+            wchar_t buf[320];
+            swprintf_s(buf, L"\"%s\" cycle-focus next", kKomorebicPath);
+            const HWND before = GetForegroundWindow();
+            RunHiddenProcess(buf);
+            for (int wait = 0; wait < 12; ++wait) {
+                if (GetForegroundWindow() != before) {
+                    break;
+                }
+                Sleep(15);
+            }
+        }
+        if (!selected) {
+            PollOverviewSnapshot();
+            if (OverviewRowOnWorkspace(hwnd, toWs)) {
+                landed = true;
+                break;
+            }
+            if (attempt == 0 && !IsWindowVisible(target)) {
+                ShowWindow(target, SW_RESTORE);  // minimized windows are unreachable by focus cycles
+                Sleep(150);
+                continue;
+            }
+            break;
+        }
+        wchar_t buf[320];
+        swprintf_s(buf, L"\"%s\" send-to-workspace %d", kKomorebicPath, toWs);
+        RunHiddenProcess(buf);
+        for (int i = 0; i < 10; ++i) {
+            PollOverviewSnapshot();
+            landed = OverviewRowOnWorkspace(hwnd, toWs);
+            if (landed) {
+                break;
+            }
+            Sleep(120);
+        }
+    }
+    if (peek) {
+        KomorebiFocusWorkspace(backWs);
+        PollOverviewSnapshot();
+    }
+}
+
+// komorebi hides background-workspace windows via the shell's
+// IApplicationView::SetCloak (komorebi/src/com: SetCloak(hwnd, 1, 2/0)), not
+// DWMWA_CLOAK or SW_HIDE — so the post-apply hide must use the same call or
+// komorebi's own uncloak on workspace entry would not bring the window back.
+// Raw vtable calls: IServiceProvider::QueryService=3,
+// IApplicationViewCollection::GetViewForHwnd=6, IApplicationView::SetCloak=12.
+bool CloakComWindow(HWND target, bool cloak) {
+    const CLSID cidImmersiveShell = {0xC2F03A33, 0x21F5, 0x47FA,
+        {0xB4, 0xBB, 0x15, 0x63, 0x62, 0xA2, 0xF2, 0x39}};
+    const IID iidServiceProvider = {0x6D5140C1, 0x7436, 0x11CE,
+        {0x80, 0x34, 0x00, 0xAA, 0x00, 0x60, 0x09, 0xFA}};
+    const IID iidViewCollection = {0x1841C6D7, 0x4F9D, 0x42C0,
+        {0xAF, 0x41, 0x87, 0x47, 0x53, 0x8F, 0x10, 0xE5}};
+    using QueryService_t = HRESULT(STDMETHODCALLTYPE*)(IUnknown*, REFGUID, REFGUID, void**);
+    using GetViewForHwnd_t = HRESULT(STDMETHODCALLTYPE*)(IUnknown*, HWND, IUnknown**);
+    using SetCloak_t = HRESULT(STDMETHODCALLTYPE*)(IUnknown*, DWORD, INT);
+    // Slot N of a COM object is (*obj)[N]; obj[N] reads the object's fields and
+    // would call an arbitrary address.
+    auto slot = [](void* obj, int n) -> void* {
+        return reinterpret_cast<void**>(reinterpret_cast<void**>(obj)[0])[n];
+    };
+    const HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    bool ok = false;
+    IUnknown* shell = nullptr;
+    if (SUCCEEDED(CoCreateInstance(cidImmersiveShell, nullptr, CLSCTX_ALL,
+                                   iidServiceProvider, reinterpret_cast<void**>(&shell))) && shell) {
+        auto queryService = reinterpret_cast<QueryService_t>(slot(shell, 3));
+        IUnknown* coll = nullptr;
+        if (SUCCEEDED(queryService(shell, iidViewCollection, iidViewCollection,
+                                   reinterpret_cast<void**>(&coll))) && coll) {
+            auto getViewForHwnd = reinterpret_cast<GetViewForHwnd_t>(slot(coll, 6));
+            IUnknown* view = nullptr;
+            if (SUCCEEDED(getViewForHwnd(coll, target, &view)) && view) {
+                auto setCloak = reinterpret_cast<SetCloak_t>(slot(view, 12));
+                ok = SUCCEEDED(setCloak(view, 1, cloak ? 2 : 0));
+                view->Release();
+            }
+            coll->Release();
+        }
+        shell->Release();
+    }
+    if (SUCCEEDED(hrCo)) {
+        CoUninitialize();
+    }
+    return ok;
+}
+
+void KomorebiMoveWindowVerified(uint64_t hwnd, int fromWs, int toWs, int backWs) {
+    const ULONGLONG t0 = GetTickCount64();
+    bool landed = KomorebiMoveWindowByState(hwnd, fromWs, toWs);
+    if (!landed) {
+        // komorebi processes socket writes on its own schedule; a retry covers
+        // a state snapshot that raced the previous apply.
+        landed = KomorebiMoveWindowByState(hwnd, fromWs, toWs);
+    }
+    if (!landed) {
+        KomorebiMoveWindowByFocus(hwnd, fromWs, toWs, backWs);
+        landed = OverviewRowOnWorkspace(hwnd, toWs);
+    } else {
+        // ApplyState keeps a window that was visible on the active workspace
+        // on screen, as a ghost of its old workspace. Cloak it exactly the way
+        // komorebi hides background windows, so entering the target workspace
+        // uncloaks it again; SW_HIDE would look just like a closed window.
+        // Cloaked windows still report IsWindowVisible, so ask DWM whether the
+        // ghost is actually on screen before touching it.
+        HWND target = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwnd));
+        DWORD cloaked = 0;
+        if (IsWindow(target) && IsWindowVisible(target) &&
+            SUCCEEDED(DwmGetWindowAttribute(target, DWMWA_CLOAKED, &cloaked,
+                                            sizeof(cloaked))) &&
+            cloaked == 0) {
+            CloakComWindow(target, true);
+            PollOverviewSnapshot();
+        }
+    }
+    OverviewLog("overview: move hwnd=%llu ws %d -> %d landed=%d in %llums",
+                (unsigned long long)hwnd, fromWs, toWs, landed ? 1 : 0,
+                (unsigned long long)(GetTickCount64() - t0));
 }
 
 int OverviewCardAt(POINT pt) {
@@ -12728,7 +13037,9 @@ int OverviewWindowAt(POINT pt, int* outCard) {
     const float ch = (rect.bottom - rect.top - 2 * pad - (rows - 1) * gap) / rows;
     const float x = rect.left + pad + (card % cols) * (cw + gap);
     const float y = rect.top + pad + (card / cols) * (ch + gap);
-    const float ipad = 6.0f * scale;
+    // Zero inner padding: the preview fills the card edge to edge (draw side
+    // must stay in sync with DrawWorkspaceOverview).
+    const float ipad = 0.0f;
     const float iw = cw - 2 * ipad, ih = ch - 2 * ipad;
     std::lock_guard lock(g_overviewMutex);
     for (size_t k = 0; k < g_overviewWins.size(); ++k) {
@@ -13042,6 +13353,7 @@ RECT WsBarScreenRect(const SbStyle& st, int w, int h) {
 // "WS <index>\t<name>\t<count>" - the lines the overview parser skips.
 void PollWsBarState() {
     const std::string raw = RunCapture(std::wstring(L"cmd.exe /c \"") + kOverviewScript + L"\"");
+    UpdateDeskSignatures(raw);  // keeps row signatures and the thumb queue current
     WsBarData next;
     std::vector<std::pair<int, WsBarCell>> rows;
     // Per-workspace lines: kind of the layout plus floating/monocle/tiling state.
@@ -13128,9 +13440,6 @@ void PollWsBarState() {
     }
     if (osdTrigger) {
         TriggerWsOsd(osdWs);
-    }
-    if (g_wsBarData.online) {
-        MaybeRequestFocusCapture(g_wsBarData.focused);
     }
 }
 
@@ -15532,6 +15841,17 @@ class Renderer {
         } else if (!settings.w11Style) {
             radius = std::min(radius, 44.0f * settings.sizeScale);
         }
+        // OverviewShape/OverviewRadius reshape the expanded panel shell while
+        // the overview grid is on screen. Notch and w11 own the silhouette and
+        // are not overridden; "pill" keeps the stock full radius.
+        if (g_overviewShown.load(std::memory_order_relaxed) &&
+            !settings.notchStyle && !settings.w11Style &&
+            !EqualsNoCase(settings.overviewShape, L"pill")) {
+            const float halfH = (rect.bottom - rect.top) * 0.5f;
+            radius = EqualsNoCase(settings.overviewShape, L"square")
+                ? 0.0f
+                : std::min(halfH, (float)settings.overviewOuterRadius * settings.sizeScale);
+        }
         if (pillCount_ < DwmBackdrop::kMaxPills) {
             pillRects_[pillCount_] = rect;
             pillRadii_[pillCount_] = radius;
@@ -15866,6 +16186,23 @@ class Renderer {
     // instead of the flat single-fill look it had before. Deliberately absent:
     // any bright rim, hairline or sheen tracing the island's edge.
     void DrawPillSurface(D2D1_RECT_F rect, float radius, IslandKind kind, const Settings& settings) {
+        // OverviewBackgroundOpacity (0..1) multiplies every background layer of
+        // the island surface while the overview grid is on screen — the same
+        // way the bar's BackgroundOpacity multiplies the bar's and the island's
+        // Pill transparency multiplies the pill. Cards, text and thumbnails are
+        // drawn by DrawWorkspaceOverview outside this surface and stay fully
+        // colored; a low value shows the desktop (or the backdrop material)
+        // through the panel.
+        const float bgScale = g_overviewShown.load(std::memory_order_relaxed)
+            ? Clamp(settings.overviewBgOpacity, 0.0f, 1.0f) : 1.0f;
+        ID2D1Layer* ovLayer = (bgScale < 0.999f) ? AcquireLayer() : nullptr;
+        if (ovLayer) {
+            target_->PushLayer(D2D1::LayerParameters(rect, nullptr,
+                                                     D2D1_ANTIALIAS_MODE_ALIASED,
+                                                     D2D1::IdentityMatrix(), bgScale,
+                                                     nullptr, D2D1_LAYER_OPTIONS_NONE),
+                               ovLayer);
+        }
         // The dark tint scrim exists to deepen an opaque background. With a real
         // backdrop enabled it would just mud up the blur, so it is skipped.
         if (tintBrush_ && settings.backdropMaterial == BackdropMaterial::None) {
@@ -15920,6 +16257,10 @@ class Renderer {
                                                      rect.right - 0.5f, rect.bottom - 0.5f);
                 DrawIslandShape(borderRect, radius, settings.w11Style, settings.notchStyle, border, strokeWidth);
             }
+        }
+
+        if (ovLayer) {
+            target_->PopLayer();
         }
     }
 
@@ -16793,16 +17134,29 @@ class Renderer {
     // File Tray (#33): a shelf for files dragged onto the island. Rows are built
     // from the shared DrawCard primitive so the shelf matches every other
     // dashboard, with the real Explorer icon for each file.
-    // Recreate a card's preview bitmap only when the capture thread stored a
-    // newer frame for that workspace.
-    void RefreshOverviewPreview(int ws) {
-        std::lock_guard lock(g_deskFrameMutex);
-        auto it = g_deskFrames.find(ws);
-        if (it == g_deskFrames.end()) {
-            return;
+    // Re-create a window's preview bitmap only when the worker stored a newer
+    // capture for it.
+    struct OvThumbBmp {
+        ComPtr<ID2D1Bitmap> bmp;
+        uint64_t ver = 0;
+    };
+    std::unordered_map<uint64_t, OvThumbBmp> ovThumbBmp_;
+
+    ID2D1Bitmap* ThumbBitmap(uint64_t hwnd) {
+        if (!hwnd) {
+            return nullptr;
         }
-        if (ovPreview_[ws] && ovPreviewVer_[ws] == it->second.version) {
-            return;
+        if (ovThumbBmp_.size() > 160) {
+            ovThumbBmp_.clear();  // dead-window bitmaps; live ones rebuild next frame
+        }
+        std::lock_guard lock(g_deskFrameMutex);
+        auto it = g_thumbs.find(hwnd);
+        if (it == g_thumbs.end() || it->second.px.empty()) {
+            return nullptr;
+        }
+        OvThumbBmp& e = ovThumbBmp_[hwnd];
+        if (e.bmp && e.ver == it->second.version) {
+            return e.bmp.Get();
         }
         ComPtr<ID2D1Bitmap> bmp;
         if (SUCCEEDED(target_->CreateBitmap(
@@ -16811,13 +17165,52 @@ class Renderer {
                 D2D1::BitmapProperties(D2D1::PixelFormat(
                     DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE)),
                 bmp.GetAddressOf()))) {
-            ovPreview_[ws] = std::move(bmp);
-            ovPreviewVer_[ws] = it->second.version;
+            e.bmp = std::move(bmp);
+            e.ver = it->second.version;
         }
+        return e.bmp.Get();
     }
 
-    ComPtr<ID2D1Bitmap> ovPreview_[10];
-    uint64_t ovPreviewVer_[10] = {};
+    struct OvIconEntry {
+        ComPtr<ID2D1Bitmap> bmp;
+        uint64_t gen = 0;
+        uint64_t lastTry = 0;
+    };
+    std::unordered_map<std::wstring, OvIconEntry> ovIconCache_;
+
+    // Process icon for the overview cards, keyed by lowercased exe name. Pixels
+    // come from the existing pid cache; re-checks are throttled per app so a
+    // dead hwnd cannot make every frame retry an extraction.
+    ID2D1Bitmap* OverviewIconBitmap(const std::wstring& key, HWND hwnd, UINT px) {
+        OvIconEntry& e = ovIconCache_[key];
+        const uint64_t now = GetTickCount64();
+        if (!e.bmp || now - e.lastTry >= 30000) {
+            e.lastTry = now;
+            DWORD pid = 0;
+            if (hwnd) {
+                GetWindowThreadProcessId(hwnd, &pid);
+            }
+            PixelsRef pr = pid ? GetCachedProcessIconPixels(pid, px) : PixelsRef();
+            if (pr && (!e.bmp || e.gen != pr->generation)) {
+                ComPtr<ID2D1Bitmap> b;
+                D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
+                    D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+                if (SUCCEEDED(target_->CreateBitmap(D2D1::SizeU(pr->width, pr->height),
+                                                    pr->bgra.data(), pr->width * 4,
+                                                    &props, &b))) {
+                    e.bmp = std::move(b);
+                    e.gen = pr->generation;
+                }
+            }
+        }
+        return e.bmp.Get();
+    }
+
+    // The dragged window's real image: its live thumbnail, the same bitmap the
+    // card tile uses, so the ghost is literally the preview under the cursor.
+    ID2D1Bitmap* OverviewWindowBitmap(uint64_t hwnd) {
+        return ThumbBitmap(hwnd);
+    }
 
     void DrawWorkspaceOverview(D2D1_RECT_F rect, float scale) {
         std::vector<OverviewWin> wins;
@@ -16844,16 +17237,64 @@ class Renderer {
         if (cw <= 1.0f || ch <= 1.0f) {
             return;
         }
+        // OverviewCardRadius: fill, outline, thumbnail clip and dim layer all
+        // share it; clamped so a fat radius can't eat the card's straight edges.
+        const float cardR = std::min((float)g_settings.overviewCardRadius * scale,
+                                     std::min(cw, ch) * 0.5f);
         const int hoverCard = g_overviewHoverCard.load(std::memory_order_relaxed);
         const int dragWin = g_overviewDragWin.load(std::memory_order_relaxed);
         if (dragWin >= 0 && static_cast<size_t>(dragWin) < wins.size()) {
-            ComPtr<ID2D1SolidColorBrush> ghost;
-            if (SUCCEEDED(target_->CreateSolidColorBrush(WithAlpha(ovAccent, 0.55f), &ghost)) && ghost) {
-                const float gx = static_cast<float>(g_overviewDragX.load());
-                const float gy = static_cast<float>(g_overviewDragY.load());
-                const D2D1_RECT_F g = D2D1::RectF(gx - 34.0f * scale, gy - 22.0f * scale,
-                                                  gx + 34.0f * scale, gy + 22.0f * scale);
-                target_->FillRoundedRectangle(D2D1::RoundedRect(g, 4.0f * scale, 4.0f * scale), ghost.Get());
+            // Ghost = the window's own thumbnail, kept at its real aspect,
+            // with an accent outline. Falls back to a flat accent shape only
+            // while no capture exists for this window. dw.rect holds
+            // (left, top, width, height).
+            const OverviewWin& dw = wins[dragWin];
+            const float sw = dw.rect.right > 0 ? static_cast<float>(dw.rect.right) : 1.6f;
+            const float sh = dw.rect.bottom > 0 ? static_cast<float>(dw.rect.bottom) : 1.0f;
+            float gw = 132.0f * scale;
+            float gh = gw * sh / sw;
+            if (gh > 104.0f * scale) {
+                gh = 104.0f * scale;
+                gw = gh * sw / sh;
+            }
+            const float gx = static_cast<float>(g_overviewDragX.load());
+            const float gy = static_cast<float>(g_overviewDragY.load());
+            const D2D1_RECT_F g = D2D1::RectF(gx - gw * 0.5f, gy - gh * 0.5f,
+                                              gx + gw * 0.5f, gy + gh * 0.5f);
+            // The ghost follows the card corner rule, clamped to its own size.
+            const float ghostR = std::min(cardR, std::min(gw, gh) * 0.5f);
+            ComPtr<ID2D1SolidColorBrush> ghostEdge;
+            if (SUCCEEDED(target_->CreateSolidColorBrush(WithAlpha(ovAccent, 0.95f), &ghostEdge)) &&
+                ghostEdge) {
+                ID2D1Layer* ghostLayer = AcquireLayer();
+                ComPtr<ID2D1RoundedRectangleGeometry> ghostGeo;
+                const bool clipped =
+                    ghostLayer &&
+                    SUCCEEDED(d2dFactory_->CreateRoundedRectangleGeometry(
+                        D2D1::RoundedRect(g, ghostR, ghostR), ghostGeo.GetAddressOf())) &&
+                    ghostGeo;
+                if (clipped) {
+                    target_->PushLayer(D2D1::LayerParameters(g, ghostGeo.Get(),
+                                                             D2D1_ANTIALIAS_MODE_ALIASED),
+                                       ghostLayer);
+                }
+                ID2D1Bitmap* gb =
+                    clipped ? OverviewWindowBitmap(dw.hwnd) : nullptr;
+                if (gb) {
+                    target_->DrawBitmap(gb, g);
+                } else {
+                    ComPtr<ID2D1SolidColorBrush> ghostFill;
+                    if (SUCCEEDED(target_->CreateSolidColorBrush(WithAlpha(ovAccent, 0.55f),
+                                                                 &ghostFill)) && ghostFill) {
+                        target_->FillRoundedRectangle(D2D1::RoundedRect(g, ghostR, ghostR),
+                                                      ghostFill.Get());
+                    }
+                }
+                if (clipped) {
+                    target_->PopLayer();
+                }
+                target_->DrawRoundedRectangle(D2D1::RoundedRect(g, ghostR, ghostR),
+                                             ghostEdge.Get(), 1.6f * scale);
             }
         }
         IDWriteTextFormat* numFmt = hugeTextFormat_ ? hugeTextFormat_.Get()
@@ -16867,56 +17308,25 @@ class Renderer {
             ComPtr<ID2D1SolidColorBrush> fill;
             if (SUCCEEDED(target_->CreateSolidColorBrush(
                     WithAlpha(material_.raised, active ? 0.30f : (i == hoverCard ? 0.22f : 0.14f)), &fill)) && fill) {
-                target_->FillRoundedRectangle(D2D1::RoundedRect(card, 16.0f * scale, 16.0f * scale), fill.Get());
+                target_->FillRoundedRectangle(D2D1::RoundedRect(card, cardR, cardR), fill.Get());
             }
+            // Every card carries a 1.6f outline: accent on the focused or
+            // hovered card, theme stroke colour elsewhere. The wireframe lines
+            // below reuse the exact same brush, so inner and outer thickness
+            // and tone match.
+            const bool cardHot = active || i == hoverCard;
             ComPtr<ID2D1SolidColorBrush> edge;
-            if ((active || i == hoverCard) &&
-                SUCCEEDED(target_->CreateSolidColorBrush(
-                    WithAlpha(ovAccent, active ? 0.80f : 0.40f), &edge)) && edge) {
-                target_->DrawRoundedRectangle(D2D1::RoundedRect(card, 16.0f * scale, 16.0f * scale),
+            if (SUCCEEDED(target_->CreateSolidColorBrush(
+                    cardHot ? WithAlpha(ovAccent, active ? 0.80f : 0.55f)
+                            : WithAlpha(material_.stroke, 0.55f),
+                    &edge)) && edge) {
+                target_->DrawRoundedRectangle(D2D1::RoundedRect(card, cardR, cardR),
                                               edge.Get(), 1.6f * scale);
-            }
-            // Real desktop frame as the card background (cover-fit, clipped to
-            // the rounded card), with a light dim so the number and window
-            // outlines keep contrast. Cards without a cached frame stay
-            // wireframe-only.
-            if (g_settings.workspaceBarPreviews && i < 10) {
-                RefreshOverviewPreview(i);
-                if (ovPreview_[i]) {
-                    const D2D1_SIZE_F bs = ovPreview_[i]->GetSize();
-                    if (bs.width > 1.0f && bs.height > 1.0f) {
-                        const float s = std::max(cw / bs.width, ch / bs.height);
-                        const float dw = bs.width * s, dh = bs.height * s;
-                        const D2D1_RECT_F dest = D2D1::RectF(
-                            x + (cw - dw) * 0.5f, y + (ch - dh) * 0.5f,
-                            x + (cw + dw) * 0.5f, y + (ch + dh) * 0.5f);
-                        ComPtr<ID2D1RoundedRectangleGeometry> clipGeo;
-                        ID2D1Layer* pvLayer = AcquireLayer();
-                        if (pvLayer &&
-                            SUCCEEDED(d2dFactory_->CreateRoundedRectangleGeometry(
-                                D2D1::RoundedRect(card, 16.0f * scale, 16.0f * scale),
-                                clipGeo.GetAddressOf())) && clipGeo) {
-                            target_->PushLayer(
-                                D2D1::LayerParameters(card, clipGeo.Get(),
-                                                      D2D1_ANTIALIAS_MODE_ALIASED),
-                                pvLayer);
-                            target_->DrawBitmap(ovPreview_[i].Get(), dest);
-                            target_->PopLayer();
-                            ComPtr<ID2D1SolidColorBrush> dim;
-                            if (SUCCEEDED(target_->CreateSolidColorBrush(
-                                    WithAlpha(material_.base, active ? 0.26f : 0.16f),
-                                    &dim)) && dim) {
-                                target_->FillRoundedRectangle(
-                                    D2D1::RoundedRect(card, 16.0f * scale, 16.0f * scale), dim.Get());
-                            }
-                        }
-                    }
-                }
             }
             if (dragWin >= 0 && i == hoverCard) {
                 ComPtr<ID2D1SolidColorBrush> zone;
                 if (SUCCEEDED(target_->CreateSolidColorBrush(WithAlpha(ovAccent, 0.95f), &zone)) && zone) {
-                    target_->DrawRoundedRectangle(D2D1::RoundedRect(card, 16.0f * scale, 16.0f * scale),
+                    target_->DrawRoundedRectangle(D2D1::RoundedRect(card, cardR, cardR),
                                                   zone.Get(), 2.6f * scale);
                     const float px = static_cast<float>(g_overviewDragX.load());
                     const float py = static_cast<float>(g_overviewDragY.load());
@@ -16943,7 +17353,7 @@ class Renderer {
                                    mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
                 mutedBrush_->SetOpacity(1.0f);
             }
-            const float ipad = 6.0f * scale;
+            const float ipad = 0.0f;
             const float iw = cw - 2 * ipad, ih = ch - 2 * ipad;
             // komorebi reports container-local rects for some layouts, so scale by the
             // union of this workspace's rects instead of the monitor; fall back to the
@@ -16963,27 +17373,205 @@ class Renderer {
             const float srcT = haveUnion ? uT : 0.0f;
             const float srcW = haveUnion ? (uR - uL) : monW;
             const float srcH = haveUnion ? (uB - uT) : monH;
-            for (size_t k = 0; k < wins.size(); ++k) {
-                const OverviewWin& w = wins[k];
-                if (w.ws != i) {
-                    continue;
+            // Card desktop = the live per-window thumbnails placed at exactly
+            // the tiles komorebi reports (same mapping as the wireframe below,
+            // so pixels and divider lines always agree). A workspace with no
+            // cached thumbs stays wireframe-only; the dim keeps the number and
+            // lines readable.
+            if (g_settings.workspaceBarPreviews) {
+                const float tsx = srcW > 0 ? iw / srcW : 0.1f;
+                const float tsy = srcH > 0 ? ih / srcH : 0.1f;
+                bool anyThumb = false;
+                ComPtr<ID2D1RoundedRectangleGeometry> tileGeo;
+                ID2D1Layer* tileLayer = AcquireLayer();
+                const bool tileClip =
+                    tileLayer &&
+                    SUCCEEDED(d2dFactory_->CreateRoundedRectangleGeometry(
+                        D2D1::RoundedRect(card, cardR, cardR),
+                        tileGeo.GetAddressOf())) &&
+                    tileGeo;
+                if (tileClip) {
+                    target_->PushLayer(D2D1::LayerParameters(card, tileGeo.Get(),
+                                                             D2D1_ANTIALIAS_MODE_ALIASED),
+                                       tileLayer);
                 }
-                const float sx = srcW > 0 ? iw / srcW : 0.1f;
-                const float sy = srcH > 0 ? ih / srcH : 0.1f;
-                const float l = static_cast<float>(w.rect.left) - srcL;
-                const float tp = static_cast<float>(w.rect.top) - srcT;
-                const float rr = l + static_cast<float>(w.rect.right);
-                const float bb = tp + static_cast<float>(w.rect.bottom);
-                D2D1_RECT_F r = D2D1::RectF(x + ipad + l * sx, y + ipad + tp * sy,
-                                            x + ipad + rr * sx, y + ipad + bb * sy);
-                if (r.right - r.left < 6.0f * scale) r.right = r.left + 6.0f * scale;
-                if (r.bottom - r.top < 4.0f * scale) r.bottom = r.top + 4.0f * scale;
-                const bool dragged = dragWin >= 0 && static_cast<size_t>(dragWin) == k;
-                ComPtr<ID2D1SolidColorBrush> wb;
-                if (SUCCEEDED(target_->CreateSolidColorBrush(
-                        WithAlpha(ovAccent, dragged ? 0.95f : 0.75f), &wb)) && wb) {
-                    target_->DrawRoundedRectangle(D2D1::RoundedRect(r, 5.0f * scale, 5.0f * scale),
-                                                  wb.Get(), 1.6f * scale);
+                for (const OverviewWin& w : wins) {
+                    if (w.ws != i) {
+                        continue;
+                    }
+                    ID2D1Bitmap* tb = ThumbBitmap(w.hwnd);
+                    if (!tb) {
+                        continue;
+                    }
+                    const float l = (static_cast<float>(w.rect.left) - srcL) * tsx;
+                    const float tp = (static_cast<float>(w.rect.top) - srcT) * tsy;
+                    const float rr =
+                        (static_cast<float>(w.rect.left + w.rect.right) - srcL) * tsx;
+                    const float bb =
+                        (static_cast<float>(w.rect.top + w.rect.bottom) - srcT) * tsy;
+                    D2D1_RECT_F tr = D2D1::RectF(x + ipad + l, y + ipad + tp,
+                                                 x + ipad + rr, y + ipad + bb);
+                    if (tr.right - tr.left < 6.0f * scale) tr.right = tr.left + 6.0f * scale;
+                    if (tr.bottom - tr.top < 4.0f * scale) tr.bottom = tr.top + 4.0f * scale;
+                    target_->DrawBitmap(tb, tr);
+                    anyThumb = true;
+                }
+                if (tileClip) {
+                    target_->PopLayer();
+                }
+                if (anyThumb) {
+                    ComPtr<ID2D1SolidColorBrush> dim;
+                    if (SUCCEEDED(target_->CreateSolidColorBrush(
+                            WithAlpha(material_.base, active ? 0.26f : 0.16f),
+                            &dim)) && dim) {
+                        target_->FillRoundedRectangle(
+                            D2D1::RoundedRect(card, cardR, cardR), dim.Get());
+                    }
+                }
+            }
+            // Tiling outlines draw only the INTERNAL dividers: the rounded card
+            // frame is the outer perimeter, so stroking whole window rects would
+            // double it. Dividers are merged per pixel column/row and painted
+            // with the exact brush of this card's edge, so inner and outer lines
+            // are indistinguishable. Accent is kept only for the dragged tile.
+            const float cl = x + ipad, ct = y + ipad, cr = x + ipad + iw, cb = y + ipad + ih;
+            const float eps = 1.5f * scale;
+            if (edge) {
+                std::map<long, std::vector<std::pair<long, long>>> vseg, hseg;
+                for (size_t k = 0; k < wins.size(); ++k) {
+                    const OverviewWin& w = wins[k];
+                    if (w.ws != i) {
+                        continue;
+                    }
+                    const float sx = srcW > 0 ? iw / srcW : 0.1f;
+                    const float sy = srcH > 0 ? ih / srcH : 0.1f;
+                    const float l = static_cast<float>(w.rect.left) - srcL;
+                    const float tp = static_cast<float>(w.rect.top) - srcT;
+                    const float rr = l + static_cast<float>(w.rect.right);
+                    const float bb = tp + static_cast<float>(w.rect.bottom);
+                    D2D1_RECT_F r = D2D1::RectF(x + ipad + l * sx, y + ipad + tp * sy,
+                                                x + ipad + rr * sx, y + ipad + bb * sy);
+                    if (r.right - r.left < 6.0f * scale) r.right = r.left + 6.0f * scale;
+                    if (r.bottom - r.top < 4.0f * scale) r.bottom = r.top + 4.0f * scale;
+                    if (dragWin >= 0 && static_cast<size_t>(dragWin) == k) {
+                        ComPtr<ID2D1SolidColorBrush> db;
+                        const float tileR = std::min(cardR, std::min(r.right - r.left, r.bottom - r.top) * 0.5f);
+                        if (SUCCEEDED(target_->CreateSolidColorBrush(WithAlpha(ovAccent, 0.95f), &db)) && db) {
+                            target_->DrawRoundedRectangle(D2D1::RoundedRect(r, tileR, tileR),
+                                                          db.Get(), 1.6f * scale);
+                        }
+                        continue;
+                    }
+                    const bool single = (r.right - r.left >= cr - cl - eps) &&
+                                        (r.bottom - r.top >= cb - ct - eps);
+                    if (single) {
+                        continue;  // monocle: the card frame is the whole layout
+                    }
+                    auto addSeg = [](std::map<long, std::vector<std::pair<long, long>>>& m,
+                                     float at, float a, float b) {
+                        m[lroundf(at)].emplace_back((long)std::min(a, b), (long)std::max(a, b) + 1);
+                    };
+                    if (r.left > cl + eps) {
+                        addSeg(vseg, r.left, std::max(r.top, ct), std::min(r.bottom, cb));
+                    }
+                    if (r.right < cr - eps) {
+                        addSeg(vseg, r.right, std::max(r.top, ct), std::min(r.bottom, cb));
+                    }
+                    if (r.top > ct + eps) {
+                        addSeg(hseg, r.top, std::max(r.left, cl), std::min(r.right, cr));
+                    }
+                    if (r.bottom < cb - eps) {
+                        addSeg(hseg, r.bottom, std::max(r.left, cl), std::min(r.right, cr));
+                    }
+                }
+                for (auto* m : {&vseg, &hseg}) {
+                    for (auto& [at, ivs] : *m) {
+                        std::sort(ivs.begin(), ivs.end());
+                        long runA = ivs.front().first, runB = ivs.front().second;
+                        for (size_t j = 1; j < ivs.size(); ++j) {
+                            if (ivs[j].first <= runB) {
+                                runB = std::max(runB, ivs[j].second);
+                            } else {
+                                if (runB - runA <= 1) {  // sub-pixel stub, not a line
+                                    continue;
+                                }
+                                if (m == &vseg) {
+                                    target_->DrawLine(D2D1::Point2F((float)at, (float)runA),
+                                                      D2D1::Point2F((float)at, (float)runB),
+                                                      edge.Get(), 1.6f * scale);
+                                } else {
+                                    target_->DrawLine(D2D1::Point2F((float)runA, (float)at),
+                                                      D2D1::Point2F((float)runB, (float)at),
+                                                      edge.Get(), 1.6f * scale);
+                                }
+                                runA = ivs[j].first;
+                                runB = ivs[j].second;
+                            }
+                        }
+                        if (runB - runA > 1) {
+                            if (m == &vseg) {
+                                target_->DrawLine(D2D1::Point2F((float)at, (float)runA),
+                                                  D2D1::Point2F((float)at, (float)runB),
+                                                  edge.Get(), 1.6f * scale);
+                            } else {
+                                target_->DrawLine(D2D1::Point2F((float)runA, (float)at),
+                                                  D2D1::Point2F((float)runB, (float)at),
+                                                  edge.Get(), 1.6f * scale);
+                            }
+                        }
+                    }
+                }
+            }
+            // App icons of this workspace's windows: one per program (deduped),
+            // centered row near the bottom of the card, "+N" when they overflow.
+            {
+                std::vector<std::pair<std::wstring, HWND>> uniq;
+                for (const auto& w : wins) {
+                    if (w.ws != i || w.exe.empty()) {
+                        continue;
+                    }
+                    const std::wstring key = ToLowerCopy(w.exe);
+                    bool seen = false;
+                    for (const auto& u : uniq) {
+                        if (u.first == key) {
+                            seen = true;
+                            break;
+                        }
+                    }
+                    if (!seen) {
+                        uniq.emplace_back(key, reinterpret_cast<HWND>(static_cast<uintptr_t>(w.hwnd)));
+                    }
+                }
+                const size_t shown = std::min<size_t>(uniq.size(), 5);
+                if (shown) {
+                    const float isz = 17.0f * scale, igap = 5.0f * scale;
+                    const bool more = uniq.size() > shown;
+                    float rowW = shown * isz + (shown > 1 ? (shown - 1) * igap : 0.0f);
+                    const float plusW = 18.0f * scale;
+                    if (more) {
+                        rowW += igap + plusW;
+                    }
+                    float ix = x + (cw - rowW) * 0.5f;
+                    const float iy = y + ch - isz - 9.0f * scale;
+                    for (size_t k = 0; k < shown; ++k) {
+                        if (ID2D1Bitmap* ib = OverviewIconBitmap(uniq[k].first, uniq[k].second, 32)) {
+                            target_->DrawBitmap(ib, D2D1::RectF(ix, iy, ix + isz, iy + isz), 1.0f,
+                                                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                        }
+                        ix += isz + igap;
+                    }
+                    if (more && smallTextFormat_ && mutedBrush_) {
+                        wchar_t plus[10] = {};
+                        swprintf_s(plus, L"+%zu", uniq.size() - shown);
+                        smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                        smallTextFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                        mutedBrush_->SetOpacity(0.85f);
+                        target_->DrawTextW(plus, static_cast<UINT32>(wcslen(plus)),
+                                           smallTextFormat_.Get(),
+                                           D2D1::RectF(ix, iy, ix + plusW + 10.0f * scale, iy + isz),
+                                           mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
+                        mutedBrush_->SetOpacity(1.0f);
+                    }
                 }
             }
         }
@@ -18647,6 +19235,15 @@ class Renderer {
         }
         if (g_settings.w11Style) {
             return 8.0f;
+        }
+        // Must stay in step with DrawPill's shell radius, otherwise the clip
+        // mask and the visible silhouette disagree while the overview is up.
+        if (g_overviewShown.load(std::memory_order_relaxed) &&
+            !EqualsNoCase(g_settings.overviewShape, L"pill")) {
+            const float half = contentHeight * 0.5f;
+            return EqualsNoCase(g_settings.overviewShape, L"square")
+                ? 0.0f
+                : std::min(half, (float)g_settings.overviewOuterRadius);
         }
         return std::min(contentHeight * 0.5f, 44.0f);
     }
@@ -25086,6 +25683,9 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
         case WM_LBUTTONDOWN: {
             if (OverviewShownNow()) {
+                if (g_overviewMoving.load(std::memory_order_relaxed)) {
+                    return 0;
+                }
                 POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
                 int card = -1;
                 const int win = OverviewWindowAt(pt, &card);
@@ -25093,6 +25693,14 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     g_overviewPressedWin = win;
                     g_overviewPressX = pt.x;
                     g_overviewPressY = pt.y;
+                    unsigned long long pressedHwnd = 0;
+                    {
+                        std::lock_guard lock(g_overviewMutex);
+                        if (static_cast<size_t>(win) < g_overviewWins.size()) {
+                            pressedHwnd = g_overviewWins[win].hwnd;
+                        }
+                    }
+                    g_overviewDragHwnd = pressedHwnd;
                     return 0;
                 }
                 if (card >= 0) {
@@ -25393,23 +26001,42 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     OverviewWin moved;
                     int backWs = 0;
                     bool found = false;
+                    const unsigned long long dragHwnd = g_overviewDragHwnd.exchange(0);
                     {
                         std::lock_guard lock(g_overviewMutex);
-                        if (static_cast<size_t>(idx) < g_overviewWins.size()) {
+                        if (dragHwnd) {
+                            for (const OverviewWin& w : g_overviewWins) {
+                                if (w.hwnd == dragHwnd) {
+                                    moved = w;
+                                    found = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!found && static_cast<size_t>(idx) < g_overviewWins.size()) {
                             moved = g_overviewWins[idx];
                             found = true;
                         }
-                    }
-                    if (found && moved.ws != targetCard && !moved.exe.empty()) {
-                        PollOverviewSnapshot();
-                        int current = 0;
-                        {
-                            std::lock_guard lock(g_overviewMutex);
-                            current = g_overviewFocused;
+                        if (found) {
+                            backWs = g_overviewFocused;
                         }
-                        backWs = current;
-                        KomorebiMoveWindow(moved.ws, moved.exe, targetCard, backWs);
-                        PollOverviewSnapshot();
+                    }
+                    if (found && moved.ws != targetCard && moved.hwnd) {
+                        // The move chain spawns several hidden komorebic
+                        // processes; running it here would freeze the overlay
+                        // for ~1 s, so a worker owns it. g_overviewMoving
+                        // blocks new presses until the workspace settles.
+                        g_overviewMoving = true;
+                        const uint64_t moveHwnd = moved.hwnd;
+                        const int fromWs = moved.ws;
+                        const int toWs = targetCard;
+                        std::thread([moveHwnd, fromWs, toWs, backWs]() {
+                            // The move chain self-verifies and repaints the
+                            // cards from inside its confirmation polls.
+                            KomorebiMoveWindowVerified(moveHwnd, fromWs, toWs, backWs);
+                            g_overviewLastPoll = 0;
+                            g_overviewMoving = false;
+                        }).detach();
                     }
                 }
                 g_layoutDirty = true;
@@ -25816,6 +26443,7 @@ DWORD WINAPI RenderThreadProc(void*) {
     }
 
     g_hwnd = hwnd;
+
     if (g_shellHookMessage == 0) g_shellHookMessage = RegisterWindowMessageW(L"SHELLHOOK");
     if (g_taskbarCreatedMessage == 0) g_taskbarCreatedMessage = RegisterWindowMessageW(L"TaskbarCreated");
     if (g_overviewIpcMessage == 0) g_overviewIpcMessage = RegisterWindowMessageW(L"Windhawk.DynamicIslandEdge.ToggleOverview");
@@ -26447,6 +27075,14 @@ DWORD WINAPI RenderThreadProc(void*) {
                                     g_overviewOpen.load(std::memory_order_relaxed);
         const bool overviewShown = workspacePage || zoomedOverview;
         g_overviewShown.store(overviewShown, std::memory_order_relaxed);
+        if (zoomedOverview) {
+            if (!g_overviewEscHook) {
+                g_overviewEscHook = SetWindowsHookExW(WH_KEYBOARD_LL, OverviewEscHookProc, nullptr, 0);
+            }
+        } else if (g_overviewEscHook) {
+            UnhookWindowsHookEx(g_overviewEscHook);
+            g_overviewEscHook = nullptr;
+        }
         if (overviewShown) {
             const RECT ovWork = GetAnchorWorkRect();
             const float ovMaxW = (ovWork.right - ovWork.left) * 0.94f;
@@ -26474,7 +27110,11 @@ DWORD WINAPI RenderThreadProc(void*) {
 
         {
             const int64_t nowMs = static_cast<int64_t>(GetTickCount64());
-            if (overviewShown &&
+            // While a move is in flight the worker owns the polling: a second
+            // concurrent `komorebic state` only competes for the pipe and CPU.
+            // During a drag the vector must not be rewritten under the ghost.
+            if (overviewShown && !g_overviewMoving.load(std::memory_order_relaxed) &&
+                g_overviewDragWin.load(std::memory_order_relaxed) < 0 &&
                 nowMs - g_overviewLastPoll.load(std::memory_order_relaxed) >= 1200) {
                 g_overviewLastPoll.store(nowMs, std::memory_order_relaxed);
                 PollOverviewSnapshot();
@@ -26956,6 +27596,10 @@ DWORD WINAPI RenderThreadProc(void*) {
 
     // Balances whichever state the loop exited in; a no-op if already released.
     setHighResTimer(false);
+    if (g_overviewEscHook) {
+        UnhookWindowsHookEx(g_overviewEscHook);
+        g_overviewEscHook = nullptr;
+    }
 
     UnbindVolumeEndpoint();
     DwmBackdrop::DestroyAll();

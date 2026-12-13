@@ -1,252 +1,143 @@
 # SETUP — this machine
-
-Windows 11, user `Asus`, config root `C:\Users\Asus\.config`.
+Win10 Pro 22H2 (19045). User `Asus`. Root `C:\Users\Asus\.config` (= `~/.config`).
 
 ## Stack
-
-| Layer | Tool | Config |
+| Layer | Tool | Config / binary |
 |---|---|---|
-| Window manager | komorebi 0.1.41 | `~/.config/komorebi/komorebi.json` |
-| Focus follows mouse | masir 0.1.2 | `~/.config/komorebi/masir.exe`, launched by `komorebic start --masir` |
-| Hotkeys | whkd | `~/.config/whkdrc` |
-| Shortcut reference | Keybinds helper | `~/.config/keybinds-helper/keybinds-helper.exe` |
-| Status bar | YASB (control via `yasbc.exe`) | `~/.config/yasb/config.yaml`, `styles.css` |
+| WM | komorebi 0.1.41 | `komorebi/komorebi.json`, `C:\Program Files\komorebi\bin\komorebic.exe` |
+| FFM | masir 0.1.2 | `komorebi/masir.exe`, `komorebic start --masir` |
+| Hotkeys | whkd | `whkdrc`, `C:\Program Files\whkd\bin\whkd.exe` |
+| Shortcuts | keybinds-helper | `keybinds-helper/keybinds-helper.exe` |
+| Bar | YASB (`yasbc.exe`) | `yasb/config.yaml`, `styles.css`, `C:\Program Files\YASB\yasbc.exe` |
 | Launcher | vicinae | `%LOCALAPPDATA%\vicinae\config\settings.json` |
-| Colours | matugen (palette from wallpaper) | `~/.config/matugen/config.toml` |
-| Windows mods | Windhawk (tray) | `~/.config/Windhawk` |
-| Tool configs | browse, kilo, opencode, scoop | folders of the same name |
-
-Binaries: `C:\Program Files\komorebi\bin\komorebic.exe`, `C:\Program Files\whkd\bin\whkd.exe`, `C:\Program Files\YASB\yasbc.exe`, `~/.config/komorebi/masir.exe`.
+| Colours | matugen | `matugen/config.toml`, `komorebi/matugen.exe` |
+| Mods | Windhawk | `Windhawk/`, sources `windhawk-mods/` |
+| Tool cfg | browse, kilo, opencode, scoop | same-named dirs |
 
 ## Config root
-
 | Path | Contents |
 |---|---|
-| `whkdrc` | whkd binds, `.shell cmd`. Service binds: alt+o restart whkd, alt+shift+o reload komorebi config, alt+i toggle shortcuts, alt+p pause. Win+/ opens Keybinds helper |
-| `whkdrc.bak` | old copy, unused |
-| `scripts/` | every script, see below |
-| `komorebi/` | `komorebi.json` (WM), `komorebi.bar.json` (built-in bar, unused), `applications.json` (app-specific rules), `autostart.json`, `gestures-backup.json`, `gestures-enabled` flag, `matugen.exe`, `masir.exe` (FFM daemon) |
-| `komorebi-autostart/` | `komorebi-autostart.exe` (Yes/No prompt), `settings.json`, `Program.cs` |
-| `keybinds-helper/` | `keybinds-helper.exe` (old binary as `.bak`), `settings.json`, `custom-bindings.json`, `theme.example.json`, `Program.cs`, `Config.cs`, `Theme.cs`, `Views.cs`, `Search.cs`, `tests/` (fuzzy-search check) |
-| `matugen/` | `config.toml`, `templates/` (including `keybinds-helper/theme.json`), `out/` |
-| `yasb/` | bar config, `dumps`, `yasb.log` |
-| `windhawk-mods/` | local Windhawk mod sources, installed by hand, see SWS section |
+| `whkdrc` | binds, `.shell cmd`. alt+o restart whkd, alt+shift+o reload komorebi, alt+i shortcuts, alt+p pause, Win+/ helper |
+| `whkdrc.bak` | old, unused |
+| `scripts/` | all scripts, below |
+| `komorebi/` | `komorebi.json`, `komorebi.bar.json` (unused), `applications.json`, `autostart.json`, `gestures-backup.json`, `gestures-enabled`, `matugen.exe`, `masir.exe` |
+| `komorebi-autostart/` | `komorebi-autostart.exe` (Yes/No), `settings.json`, `Program.cs` |
+| `keybinds-helper/` | exe, `settings.json`, `custom-bindings.json`, `theme.example.json`, `*.cs`, `tests/` |
+| `matugen/` | `config.toml`, `templates/` (incl. `keybinds-helper/theme.json`), `out/` |
+| `yasb/` | config, `dumps`, `yasb.log` |
+| `windhawk-mods/` | local mod sources (SWS, Dynamic Island) |
 
-komorebi has no XDG support: it reads `%USERPROFILE%` by default. Overridden with `KOMOREBI_CONFIG_HOME=%USERPROFILE%\.config\komorebi`, set as a user environment variable and repeated with `set` inside `scripts\komorebi-start.cmd` and `scripts\wm-komorebi-*.cmd`. Without it komorebi recreates `komorebi.json` in the profile root.
-
-`applications.json` is referenced from `komorebi.json` as `$Env:USERPROFILE/.config/komorebi/applications.json`.
+komorebi has no XDG: reads `%USERPROFILE%` unless `KOMOREBI_CONFIG_HOME=%USERPROFILE%\.config\komorebi` (user env, repeated in `scripts\komorebi-start.cmd`, `wm-komorebi-*.cmd`); else recreates `komorebi.json` in profile root. `applications.json` referenced as `$Env:USERPROFILE/.config/komorebi/applications.json`.
 
 ## scripts/
-
 | File | Purpose |
 |---|---|
-| `wm-komorebi-start.cmd` | start komorebi + ws-indicator, double-start guard |
-| `wm-komorebi-restart.cmd` | stop, 3 s pause, start |
-| `wm-komorebi-stop.cmd` | `komorebic stop` |
-| `komorebi-start.cmd` | full WM startup chain, run by `komorebi-autostart.exe` after Yes |
-| `start-whkd.ps1`, `restart-whkd.ps1` | whkd control from vicinae, hidden start |
+| `wm-komorebi-start.cmd` / `-restart.cmd` / `-stop.cmd` | start+ws-indicator (guard) / stop,3s,start / `komorebic stop` |
+| `komorebi-start.cmd` | logon chain, run by prompt after Yes |
+| `start-whkd.ps1`, `restart-whkd.ps1` | whkd control from vicinae, hidden |
 | `restart-yasb.ps1`, `stop-yasb.ps1`, `toggle-autohide.ps1` | YASB control |
-| `indicate-on-switch.ps1` | loop: show bar on workspace change |
-| `run-hidden.vbs` | run a pwsh script with no window (`WScript.Shell.Run`, style 0) |
-| `autostart.ps1` | launch apps onto workspaces, reads `komorebi/autostart.json` |
-| `gestures.ps1` | touchpad to F13–F20 via PrecisionTouchPad registry keys, state in `komorebi/` |
-| `ws-indicator.ps1` | komorebi named pipe to bar reveal, mutex-guarded |
-| `ghost-tiles.ps1` | watchdog: fixes komorebi ghost tiles (native-minimized windows stuck in the layout), mutex `Global\komorebi_ghost_tiles_watchdog`, logs to `scripts/ghost-tiles.log` |
-| `ws-prev.ps1`, `ws-next.ps1`, `close-window.ps1`, `minimize-window.ps1`, `fullscreen.ps1`, `float-toggle.ps1` | gesture actions |
-| `toggle-scroll-columns.ps1` | vicinae silent script: toggle focused workspace Scrolling columns 2↔3 |
-| `*.cmd` with the same names | legacy wrappers, unused |
-| `accent-colors.ps1`, `wallpaper-colors.ps1`, `palette.py`, `extract-colors.py` | colours from accent or wallpaper |
-| `komorebi-borders.ps1` + `.tmpl` | matugen render, sends border colours to komorebi |
+| `indicate-on-switch.ps1` | show bar on ws change |
+| `run-hidden.vbs` | run pwsh with no window (`WScript.Shell.Run`, style 0) |
+| `autostart.ps1` | launch apps to ws from `komorebi/autostart.json` |
+| `gestures.ps1` | touchpad → F13–F20 via PrecisionTouchPad registry; state in `komorebi/` |
+| `ws-indicator.ps1` | komorebi pipe → bar reveal, mutex |
+| `ghost-tiles.ps1` | ghost-tile watchdog, mutex `Global\komorebi_ghost_tiles_watchdog`, log `scripts/ghost-tiles.log` |
+| `ws-prev/next.ps1`, `close-window.ps1`, `minimize-window.ps1`, `fullscreen.ps1`, `float-toggle.ps1` | gesture actions |
+| `toggle-scroll-columns.ps1` | vicinae silent: focused ws Scrolling 2↔3 |
+| `*.cmd` same names | legacy, unused |
+| `accent-colors.ps1`, `wallpaper-colors.ps1`, `palette.py`, `extract-colors.py` | colours from accent/wallpaper |
+| `komorebi-borders.ps1` + `.tmpl` | matugen render → komorebi border colours |
 | `apply-telegram.ps1`, `check-telegram.ps1` | Telegram theme from palette |
-| `install-sws-patch.ps1` | install/refresh the local `Simple Window Switcher (Alt+Grave)` mod, see SWS section |
-| `build-install-island.ps1` | compile-check the Dynamic Island fork with Windhawk clang (both arches), sync source to ModsSource; final load needs UI "Compile and save" |
-| `open-overview.exe` (+ source `windhawk-mods/open-overview.cpp`, GUI subsystem, build cmd in the source header) | CLI trigger for the workspace overview: broadcasts the registered window message `Windhawk.DynamicIslandEdge.ToggleOverview`, the island's `OverlayWndProc` toggles the overview on receipt; bind it as a komorebi `Custom` command |
-| `komorebi-overview.cmd` + `.jq` | `komorebic state` snapshot for the island: `MON`/`FOCUSED`/`WS`/`WIN` lines, jq program external in `.jq` |
+| `install-sws-patch.ps1` | install/refresh SWS mod |
+| `build-install-island.ps1` | compile-check Island fork, sync ModsSource; final load via Windhawk UI |
+| `open-overview.exe` (+ `windhawk-mods/open-overview.cpp`, GUI) | posts `Windhawk.DynamicIslandEdge.ToggleOverview` to `HWND_BROADCAST`; komorebi `Custom` bind |
+| `komorebi-move-window.js <hwnd> <from> <to>` (+ `cloaktest.cpp`/`cloaktest64.exe`) | overview move: `komorebic state` → edit containers → `ApplyState` over `%LOCALAPPDATA%\komorebi\komorebi.sock` (AFUNIX; node EACCES, write via pwsh `UnixDomainSocketEndPoint`). cloaktest = standalone `IApplicationView::SetCloak` repro |
+| `komorebi-overview.cmd` + `.jq` | `komorebic state` snapshot: `MON`/`FOCUSED`/`WS`/`LAYOUT`/`WIN` |
 
 ## Gestures
-
 | Gesture | Key | Action |
 |---|---|---|
-| 4 fingers left | F13 | `ws-next.ps1` |
-| 4 fingers right | F14 | `ws-prev.ps1` |
-| 3 fingers down | F15 | `close-window.ps1` |
-| 3 fingers up | F16 | `minimize-window.ps1` |
-| 4 fingers up | F19 | `fullscreen.ps1` |
-| 4 fingers down | F20 | `float-toggle.ps1` |
+| 4 left / 4 right | F13 / F14 | `ws-next.ps1` / `ws-prev.ps1` |
+| 3 down / 3 up | F15 / F16 | `close-window.ps1` / `minimize-window.ps1` |
+| 4 up / 4 down | F19 / F20 | `fullscreen.ps1` / `float-toggle.ps1` |
 
-Registry values are `(vk << 16)`, `0xFFFF` marks a custom shortcut. `gestures.ps1 -Watch` re-applies them while komorebi runs and restores `gestures-backup.json` when it stops.
+Registry value = `(vk << 16)`, `0xFFFF` = custom. `gestures.ps1 -Watch` re-applies while komorebi runs, restores `gestures-backup.json` on stop.
 
-## Keybinds helper
-
-`keybinds-helper/keybinds-helper.exe` is a .NET Framework GUI executable with no console window. `Win + /` (`win + oem_2` in `whkdrc`) opens it; a second launch activates the existing window. `Ctrl+F`, `Ctrl+K` or `/` focuses fuzzy search; `Escape` first clears a non-empty query, then closes the window, except in fullscreen where it first restores the window. `F11` toggles fullscreen.
-
-The borderless window is freely resizable, with a 760x540 minimum. The header buttons and double-click maximize or restore it; dragging an edge resizes it. Keyboard is the first tab: a drawn 100% ANSI keyboard highlights occupied, free and other-layer keys, groups shortcuts by category, and shows the selected keybind, action and bilingual description below. Modifier buttons and `0`–`5` select None, Super, Ctrl, Shift, Alt and Tab layers. Clicking an occupied key selects its binding; the detail card can copy the shortcut.
-
-Keybinds, Gestures and Custom provide glyph/Input, Action and Description rows. Fuzzy search ranks matches across input, action, description and category, highlights matched characters, and selects the first result. Space-separated terms match independently; uppercase makes a term case-sensitive. Matching is deliberately strict: a term must stay dense inside one field, or match word initials for one- and two-letter queries, so unrelated subsequences do not flood the list. On the Keyboard tab a non-empty query searches keybinds, gestures and custom entries together. Arrow keys and Page Up/Page Down move the result selection, and Enter copies the highlighted shortcut or opens a custom entry. Descriptions stay on one line and scroll horizontally with a touchpad, `Shift + mouse wheel`, or the custom slim scrollbar; native legacy scrollbars are hidden. Refresh re-reads the sources, and Settings changes paths and theme selection.
-
-It reads `whkdrc`, `komorebi.json` and `scripts/gestures.ps1` read-only; workspace names come from Komorebi. Defaults are under `%USERPROFILE%\.config`. The Settings dialog can point to other files. Action and Description annotations use `# keybinds-helper: Action | Russian description | English description` on the line immediately above a `whkdrc` bind or a `gestures.ps1` registry mapping. The helper displays both description languages in that order. If an annotation is missing or malformed, the helper falls back to its command descriptions; unknown commands show the raw command. Glyphs and categories remain command-derived.
-
-`settings.json` stores `whkdConfig`, `komorebiConfig`, `gesturesScript`, `customBindings` and `theme`. Relative source-config paths resolve from `.config`; relative custom-store and theme paths resolve from `keybinds-helper/`. Custom rows are stored only in `custom-bindings.json` and can be added, edited or deleted in the GUI. Neither `whkdrc` nor Komorebi config files are modified by the helper.
-
-### Helper themes
-
-With an empty `theme` setting, the helper follows Windows app light/dark mode and accent colour live. The default `theme.json` selects `keybinds-helper/theme.json`; if that file is absent, `.config/keybinds-helper.theme.json` is used when present. A custom theme can be a flat colour object or contain `dark` and `light` objects. `mode` accepts `auto`, `dark` or `light`; `name` is shown as the theme source. Supported colour keys are `background`, `surface`, `header`, `border`, `hover`, `accent`, `text`, `muted` and `dim`, as `#RGB`, `#RRGGBB` or `#AARRGGBB`. Missing colours inherit the system palette. Invalid JSON falls back to system colours and adds a warning. File changes reload the theme automatically.
-
-`theme.example.json` demonstrates nested `auto` dark/light palettes. The registered Matugen template `matugen/templates/keybinds-helper/theme.json` renders the current palette to `keybinds-helper/theme.json` through `matugen/config.toml`.
+## keybinds-helper
+.NET Framework GUI, no console. `Win + /` (`win + oem_2`) opens / focuses. `Ctrl+F`/`Ctrl+K`/`/` search; `Esc` clears then closes (fullscreen: restore first); `F11` fullscreen. Borderless, min 760x540, header/double-click maximize, edge resize.
+Keyboard tab: ANSI keyboard, occupied/free/other keys, category groups, detail card (copy). Modifiers + `0`–`5` = layer None/Super/Ctrl/Shift/Alt/Tab. Fuzzy search across input/action/description/category, space = independent terms, uppercase = case-sensitive, dense match or word initials (1–2 letters). Arrows/PageUp/Down move, Enter copies/opens. Other tabs: glyph/Input, Action, Description rows.
+Reads `whkdrc`, `komorebi.json`, `scripts/gestures.ps1` read-only; ws names from komorebi; defaults `%USERPROFILE%\.config`. Annotation `# keybinds-helper: Action | Russian | English` above a bind/mapping. `settings.json`: `whkdConfig`, `komorebiConfig`, `gesturesScript`, `customBindings`, `theme`; custom rows only in `custom-bindings.json`. Never writes configs.
+Theme: empty = follow Windows light/dark + accent live; else `keybinds-helper/theme.json` → `.config/keybinds-helper.theme.json`; flat object or `{dark,light}`, `mode` auto/dark/light, keys `background surface header border hover accent text muted dim` (`#RGB`/`#RRGGBB`/`#AARRGGBB`). Invalid → system + warning. Matugen template renders it.
 
 ## Autostart
+Two mechanisms only; no services/tasks; `komorebic enable-autostart` unused.
+Startup folder `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`: `komorebi-startup.lnk` → `komorebi-autostart.exe` (Yes → `scripts/komorebi-start.cmd`), `Vicinae.lnk`, `Windhawk.lnk`, `MAX/Telegram/Viber/WhatsApp.lnk`.
+HKCU `...\CurrentVersion\Run`: `Hex` (`hex.exe app --hidden`), `Bitrix24`, `OneDrive`, vendor (Edge/Yandex/Viber).
+Both fire at logon, order not guaranteed; stack waits for komorebi.
 
-Two Windows mechanisms only. No services, no third-party logon tasks, `komorebic enable-autostart` is not used; the komorebi-related Startup entry is the prompt shortcut below.
+Prompt `komorebi-autostart.exe`: .NET GUI, no console, 440x188 dark rounded, TopMost, No default. `settings.json`: `title`, `message`, `startScript` (rel `.config`). Yes → `cmd /d /s /c` CreateNoWindow.
 
-### 1. Startup folder — `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`
+`komorebi-start.cmd`: 1) set `KOMOREBI_CONFIG_HOME`; 2) `komorebic start --whkd --masir`; 3) wait `komorebic query version` every 2s (blocking, no timeout); 4) copy `TranscodedWallpaper` → `%TEMP%\komorebi-wall.jpg`, `matugen.exe image ... -c matugen\config.toml -m dark`; 5) `gestures.ps1 -Watch` (powershell 5.1, hidden); 6) `ws-indicator.ps1` (pwsh 7, hidden, mutex); 7) `autostart.ps1` (hidden; `delay_seconds` 5, per app skip if running else launch, ≤25s window, `eager-focus` + `move-to-workspace <index>`, restore ws). Index 0-based (`4` = ws `5`). Start menu `Komorebi.lnk`/`Restart`/`Stop` → `wm-komorebi-*.cmd`.
 
-| Entry | Runs |
-|---|---|
-| `komorebi-startup.lnk` | `komorebi-autostart.exe`; Yes runs `scripts/komorebi-start.cmd`, No exits |
-| `Vicinae.lnk` | launcher |
-| `Windhawk.lnk` | Windhawk tray |
-| `MAX.lnk`, `Telegram.lnk`, `Viber.lnk`, `WhatsApp.lnk` | messengers |
-
-### 2. HKCU `...\CurrentVersion\Run`
-
-| Value | Program |
-|---|---|
-| `Hex` | `hex.exe app --hidden` |
-| `Bitrix24` | `Bitrix24.exe --from-startup` |
-| `OneDrive` | `OneDrive.exe /background` |
-| others | Edge updater, Yandex browser, Viber autolaunch — vendor entries, not this setup |
-
-Startup folder and Run key both fire at logon, order is not guaranteed. The stack does not depend on that order: it waits for komorebi itself.
-
-### Komorebi prompt
-
-`komorebi-autostart/komorebi-autostart.exe` is a .NET Framework GUI executable with no console window. It shows a centered 440x188 dark rounded dialog with `TopMost=true`, a neutral No button, and an accent Yes button. `settings.json` controls `title`, `message`, and `startScript`; the script path is relative to `.config`. No is the default answer and exits immediately. Yes starts the script through `cmd /d /s /c` with `CreateNoWindow`, then the utility exits. Source is in `Program.cs`.
-
-### komorebi-start.cmd, step by step
-
-This is the former `Startup/komorebi-startup.cmd`, moved into `scripts/` so the prompt can own the logon decision.
-
-1. `set KOMOREBI_CONFIG_HOME=%USERPROFILE%\.config\komorebi` — inherited by every child process, so whkd, komorebic and gestures all read the `.config` copy.
-2. `komorebic start --whkd --masir` — starts `komorebi.exe`, `whkd` and `masir` (FFM daemon from `~/.config/komorebi`, on PATH). `--masir` replaces the removed `--ffm`; the native `"Windows"` Xmouse is EOL and breaks native alt-tab reconciliation, so FFM is provided by masir instead (komorebi.json has no `focus_follows_mouse`).
-3. Wait loop: `komorebic query version` every 2 s until it answers. Blocking, no timeout — if komorebi never starts, steps 4-6 never run.
-4. `copy TranscodedWallpaper` to `%TEMP%\komorebi-wall.jpg`, then `matugen.exe image ... -c matugen\config.toml -m dark`. Blocking: renders `scripts\komorebi-borders.ps1`, sends `border-colour`, writes the Telegram theme.
-5. `scripts\gestures.ps1 -Watch` — background, `powershell.exe` 5.1, hidden. Keeps PrecisionTouchPad values applied while komorebi runs.
-6. `scripts\ws-indicator.ps1` — background, `pwsh` 7, hidden, mutex-guarded. Shows the bar on workspace change.
-7. `scripts\autostart.ps1` — background, hidden. Reads `komorebi/autostart.json`: `delay_seconds` 5, then per app: skip if running, else launch, wait up to 25 s for a window, `eager-focus` and `move-to-workspace <index>`, then restore the original focused workspace.
-
-Workspace numbers in `autostart.json` are 0-based komorebi indexes: `4` is the workspace named `5`, `3` is `4`.
-
-Start menu shortcuts `Komorebi.lnk`, `Komorebi Restart.lnk`, `Komorebi Stop.lnk` run `scripts\wm-komorebi-start.cmd`, `-restart.cmd`, `-stop.cmd`.
-
-### What survives what
-
-| Event | Effect |
-|---|---|
-| logon | prompt appears; Yes starts the WM stack, No skips it; independent Startup/Run apps still launch |
-| `wm-komorebi-restart.cmd`, `Komorebi Restart.lnk` | restarts komorebi + ws-indicator; `whkd` restarts with it; `gestures.ps1 -Watch` and `autostart.ps1` are not restarted and not killed |
-| `Komorebi Stop.lnk` | komorebi stops, `gestures.ps1 -Watch` disables gestures and restores `gestures-backup.json` |
-| killed daemon | returns only at next logon or by manual start, see Daemons |
+Survives: logon prompt Yes/No; Restart → komorebi+ws-indicator (whkd with it; gestures/autostart untouched); Stop → gestures disabled+restore; killed daemon → next logon/manual.
 
 ## Daemons
-
-| Process | Started by | Restart rule |
+| Process | Started by | Restart |
 |---|---|---|
-| `komorebi` | `komorebi-start.cmd` after prompt Yes, `wm-komorebi-start.cmd` | restart only if config needs a reload of the WM itself |
-| `whkd` | inherits from `komorebic start --whkd` | `whkdrc` is read at start, so edit → `scripts\restart-whkd.ps1` |
-| `masir` | inherits from `komorebic start --masir` | FFM daemon; restarts with the WM, `masir.exe` in `~/.config/komorebi` (on PATH) |
-| `gestures.ps1 -Watch` | logon line in `komorebi-start.cmd` after prompt Yes | survives WM restarts; if killed, start `pwsh -NoProfile -WindowStyle Hidden -File ~/.config/scripts/gestures.ps1 -Watch` |
-| `ws-indicator.ps1` | logon line, `wm-komorebi-start.cmd` | mutex `Global\komorebi_workspace_indicator` makes duplicates exit |
-| `ghost-tiles.ps1` | logon line, `wm-komorebi-start.cmd` | survives WM restarts; mutex `Global\komorebi_ghost_tiles_watchdog`; `-Mode log` to only log |
-| `vicinae` | `Startup\Vicinae.lnk` | relaunch from Start menu |
+| `komorebi` | start.cmd after Yes, `wm-komorebi-start.cmd` | only if WM config reload |
+| `whkd` | `komorebic start --whkd` | reads `whkdrc` at start → `restart-whkd.ps1` |
+| `masir` | `komorebic start --masir` | with WM; on PATH |
+| `gestures.ps1 -Watch` | logon after Yes | survives WM; if killed: `pwsh -NoProfile -WindowStyle Hidden -File ~/.config/scripts/gestures.ps1 -Watch` |
+| `ws-indicator.ps1` | logon, `wm-komorebi-start.cmd` | mutex `Global\komorebi_workspace_indicator` |
+| `ghost-tiles.ps1` | logon, `wm-komorebi-start.cmd` | mutex `Global\komorebi_ghost_tiles_watchdog`; `-Mode log` |
+| `vicinae` | `Startup\Vicinae.lnk` | relaunch |
 
-## vicinae scripts
+## vicinae
+`.ps1` header: `#!/usr/bin/env pwsh`, `# @vicinae.schemaVersion 1`, `# @vicinae.title ...`, `# @vicinae.keywords ["..."]`, `# @vicinae.mode silent`. Scanned: `~/.config`, `~/.config/scripts` (`providers.scripts.preferences.customDirs`); restart vicinae after adding a dir.
+`little-chrome` ext (`%LOCALAPPDATA%\vicinae\data\extensions\little-chrome`) needs `sqlite3` on PATH → `scoop install sqlite` (`~\scoop\shims\sqlite3.exe`, shims on user PATH); restart vicinae.
 
-A vicinae script is a `.ps1` file with a header:
+## SWS mod (Alt+Grave)
+Catalog `simple-window-switcher` (Lone v2.1) always grabs Alt+Tab/Shift/Ctrl/Win+Tab, blocks Explorer `RegisterHotKey`, no off switch. Patching compiled DLL in `AppData/Engine/Mods/{32,64}` fails (loads into explorer but `Unloaded` in windhawk.exe, switcher lives there). Verified.
+`windhawk-mods/simple-window-switcher-altgrave.wh.cpp` (id `simple-window-switcher-altgrave`); `windhawk-mods/prebuilt/` (DLLs 64/32 + `local@<id>.ini`); `scripts/install-sws-patch.ps1` prefers prebuilt, else builds (clang build = Unloaded → rollback).
+Fresh: install Windhawk → run installer (copies, disables catalog, restarts). Only Windhawk-UI DLLs trusted: after edit bump `@version`, paste in UI, Compile/Save, `-Capture` to refresh prebuilt.
+`SettingsChangeTime` = Unix seconds (ms → Unloaded). ini UTF-16LE CRLF `Key=value`, write via UTF-16LE encoder + verify decode.
+`Win+Tab` reserved (Task View); `win+tab` only as held modifier.
 
-```powershell
-#!/usr/bin/env pwsh
-# @vicinae.schemaVersion 1
-# @vicinae.title ...
-# @vicinae.keywords ["..."]
-# @vicinae.mode silent
-```
+## Dynamic Island (fork)
+Fork of `dynamic-island-for-windows` 1.4.0, id `dynamic-island-edge`, v1.16.3, source `windhawk-mods/dynamic-island-edge.wh.cpp`.
+Changes: `Behavior.TriggerMode` hover(default)/edge; `EdgeTriggerPx` 1–24 (3); `Modules.FileTrayModule` true; `WorkspaceBar.*` (2nd block, 1.6.0); `Themes.ThemePreset=gruvbox` (#282828/#EBDBB2 + `GruvboxAccent`).
+Edge: activation only ~32px point centered on dock, `EdgeTriggerPx` thick at edge; dock edge by dock rect vs work area. Pill hover can't open collapsed island; open stays until leave.
+Shelf = File Tray: drag file → card, click opens, drag out, `x` row, bin clears; referenced only; `FileTrayMaxItems` 10, `FileTrayPersist`.
+Workspace bar (`WorkspaceBar`, `Enabled=false`): always-on layered window (own thread, D2D+`UpdateLayeredWindow`), cells = ws, focused accent. `Position` 8 anchors, `OffsetX/Y`, `CellWidth/HeightPx` 12–96, `BackgroundOpacity` 0–100, `OccupiedStyle` text/underline/dot/ring/fill, `Shape`+Radius, `Scale`, `Orientation`, `ShowNumbers`, `LayoutButton` (9 layouts + Floating=`workspace-tiling 0 <ws> enable|disable`+`retile`; Monocle=`toggle-monocle`), `Osd` off/full/short + `OsdPosition`, `Blur` off/blur/acrylic (`Themes.BackdropTint`), `OverviewPosition` island/center/from-bar, overview corners `OverviewShape`+`OverviewRadius`+`OverviewCardRadius`, overview bg `OverviewBackgroundOpacity` (see Overview). Click cell=focus, wheel=prev/next, right-click empty=overview, right-click layout btn=toggle tiling. Optimistic redraw `WsBarDraw`; poll 700ms. Dropdown: click-away/Esc/6s. Alpha floor 1/255. Fallback `WorkspaceBar.X`→`Modules.`→`Appearance.`. Hides when komorebi off.
+Overview (`Modules.WorkspaceOverview` true): Workspaces tab 2x5 grid; Time-page click zooms. Stage 1320x480 (`kOverviewStage*`). Card = number + thumbnails from `komorebic state` rect. Click=focus ws. 1.16.0 drag thumb→move by exact hwnd via `scripts/komorebi-move-window.js`: rewrites the state and posts `ApplyState` to komorebi's socket, so nothing focuses and nothing visibly switches; on failure retry, then the pre-1.16 path (`KomorebiMoveWindowByFocus`: focus ws, cycle-focus to hwnd, `send-to-workspace`, return). The moved-off window stays painted as a ghost, so it is hidden with the same call komorebi uses (`CloakComWindow`, raw COM `IApplicationView::SetCloak`): SW_HIDE would look like a closed window, because background windows keep `WS_VISIBLE` while cloaked. Before cloaking, ask `DWMWA_CLOAKED` — cloaked windows report visible too. Overview corners (1.16.2): `WorkspaceBar.OverviewShape` pill/rounded/square + `OverviewRadius` 0–44 reshape the panel, applied in `DrawPill` and `ContentIslandRadius` only while `g_overviewShown`, notch/w11 not overridden; `OverviewCardRadius` 0–32 is `cardR` in `DrawWorkspaceOverview` (fill, outline, thumb clip, dim), clamped to half the card's short side; the drag ghost (`ghostR`) and the dragged tile's accent outline (`tileR`) follow `cardR` too, each clamped to its own rect. 1.16.3: card inner padding is 0 (`ipad` in draw and in `OverviewWindowAt` hit test — keep both in sync), so previews sit edge-to-edge in the card; `OverviewBackgroundOpacity` 0–100 multiplies the whole `DrawPillSurface` (scrim/fill/depth/bloom/contour) through a D2D opacity layer while `g_overviewShown`, cards and text stay opaque. No window-close in source. Scroll off Time/collapse closes; Calendar/Weather/Hardware/Tray/media never open.
+Previews (`WorkspaceBar.Previews` true, per-window 1.12.0): worker `PrintWindow(PW_RENDERFULLCONTENT)` per window, no focus/grab; `UpdateDeskSignatures` FNV(WIN row)→`g_rowSig`, 1500ms heartbeat; thumbs halved >960px BGRA, LRU 128, `ThumbBitmap`; wireframe internal dividers only; drag ghost = thumb; ≤5 icons/card.
+Keyboard 1.9.0: `OverlayWndProc` handles `Windhawk.DynamicIslandEdge.ToggleOverview` (reg in `RenderThreadProc`); `open-overview.exe` broadcasts. Esc 1.10.0 (`WH_KEYBOARD_LL` `g_overviewEscHook`).
+Data `scripts/komorebi-overview.cmd` → `MON`/`FOCUSED`/`WS`/`LAYOUT`/`WIN` via `komorebic state | jq -r -f komorebi-overview.jq`. jq: no extra `"` (cmd quote toggle exposes `|`), no `2>nul` (no console), bool test `== false` not `// true`. `cmd /c` CREATE_NO_WINDOW, 1.2s overview / 700ms bar, monitor 0 only.
+Install: Windhawk-UI only. After edit bump `@version`, sync `AppData/ModsSource/local@dynamic-island-edge.wh.cpp` (or script), UI Compile/Save. `build-install-island.ps1` clang both arches vs `Windhawk/Engine/1.7.3/{64,32}/windhawk.lib` = check only (Unloaded). Old DLLs kept; restart Windhawk.
 
-Scanned dirs: `C:\Users\Asus\.config` and `C:\Users\Asus\.config\scripts` (`providers.scripts.preferences.customDirs`). Restart vicinae after adding a directory.
-
-## SWS patched mod (Alt+Grave)
-
-Goal: native `Alt+Tab`, switcher on `Alt+``.
-
-The catalog mod `simple-window-switcher` (Windhawk, author Lone, v2.1) always grabs `Alt+Tab`, `Alt+Shift+Tab`, `Alt+Ctrl+Tab`, `Alt+Win+Tab` and blocks Explorer's own `RegisterHotKey` for those. No setting disables it.
-
-Patching the compiled catalog DLL in `AppData/Engine/Mods/{32,64}` does not work: Windhawk loads it into `explorer.exe` but marks it `Unloaded` in its own `windhawk.exe` process, and the switcher window lives in that process (tool mod host `windhawk.exe -tool-mod ...`). Result: no switcher at all. Verified.
-
-### Portability
-
-| Path | Role |
-|---|---|
-| `~/.config/windhawk-mods/simple-window-switcher-altgrave.wh.cpp` | patched mod source, id `simple-window-switcher-altgrave` |
-| `~/.config/windhawk-mods/prebuilt/` | working DLLs (`64/`, `32/`) and `local@<id>.ini`, produced by the Windhawk UI |
-| `~/.config/scripts/install-sws-patch.ps1` | installer: prefers `prebuilt/`, falls back to building, backs up and rolls back |
-
-Fresh machine:
-
-1. Install Windhawk.
-2. Run `pwsh -NoProfile -File ~/.config/scripts/install-sws-patch.ps1`. With `prebuilt/` present it only copies files, disables the catalog mod and restarts Windhawk. Verified to work.
-3. If `prebuilt/` is missing it builds the DLL with Windhawk's own clang. That build lands in the engine as `Unloaded` even with a valid ini, so the script rolls back and says what to do.
-
-Only DLLs compiled by the Windhawk UI are trusted. So after changing the source: bump `@version`, Windhawk → Mods → `local@simple-window-switcher-altgrave` → paste the source → Compile/Save, then `install-sws-patch.ps1 -Capture` to refresh `prebuilt/` for the dotfiles commit.
-
-`SettingsChangeTime` in the mod ini is Unix **seconds**; milliseconds make the engine mark the mod `Unloaded`. The ini is UTF-16LE with CRLF, one `Key=value` per line. Do not rewrite it with PowerShell string building - a corrupted file makes every field in the settings UI show up empty. Write it with an explicit UTF-16LE encoder and verify by decoding it back.
-
-`Win+Tab` cannot be used for this: Windows reserves it (Task View), `RegisterHotKey` fails, and the shell handles the combination before whkd sees it. `win+tab` in `whkdrc` only works as a *held modifier* (`win + tab + h` = Tab down while h pressed), which fights Task View.
-
-## Dynamic Island fork (edge trigger + shelf)
-
-Fork of the catalog mod `dynamic-island-for-windows` 1.4.0, id `dynamic-island-edge`, version 1.9.0, source `~/.config/windhawk-mods/dynamic-island-edge.wh.cpp`.
-
-Changed against the catalog mod:
-
-| Change | Detail |
-|---|---|
-| `Behavior.TriggerMode` | `hover` (default, old behaviour) or `edge` |
-| `Behavior.EdgeTriggerPx` | 1-24 px, default 3; vertical thickness of the activation point |
-| `Modules.FileTrayModule` | default `true` (ships the shelf on) |
-| `WorkspaceBar.*` (2nd settings block, since 1.6.0) | standalone komorebi workspace bar edge module, see below |
-| `Themes.ThemePreset` = `gruvbox` | Gruvbox palette (#282828/#EBDBB2) + `Themes.GruvboxAccent` (yellow/green/aqua/purple/orange), applied to island and bar via forced custom accent |
-
-Edge trigger: activation is limited to a small point about 32 px wide (scaled with the island), centered horizontally on the island dock and only `EdgeTriggerPx` thick at the monitor edge. The docked edge is chosen by comparing the dock rectangle to the top and bottom of the work area. In edge mode, ordinary pill/dock hover cannot activate a collapsed island; once open, the pointer can move onto the island and it stays open until the pointer leaves. The parked-overlay mouse hook uses the same small activation point.
-
-Shelf: the mod already implements it as the **File Tray** module, no new code was needed. Drag any file or folder onto the island, the island jumps to the shelf card. Click a row to open the item, drag a row out into an app or folder, `x` removes one row, the bin button clears everything. Files are only referenced, never copied or moved. Capacity `Modules.FileTrayMaxItems` (default 10), persistence `Modules.FileTrayPersist`.
-
-Workspace bar (settings block `WorkspaceBar`, second block in the UI, default `Enabled=false`): a separate always-on layered window (own thread, Direct2D + `UpdateLayeredWindow`, same visual pipeline as the island) that shows komorebi workspaces as cells, like the YASB bar. Focused workspace is filled with the accent colour. Settings: `Position` (8 anchors: top/bottom left/center/right, left/right center), `OffsetX`/`OffsetY` (pushed inward from the anchor edge), `CellWidthPx` (12-96, along the bar) and `CellHeightPx` (12-96, across the bar), `BackgroundOpacity` (0-100, multiplies the pill background; down to 0 renders nothing but the cell contents, the drop shadow fades with it), `OccupiedStyle` (`text`/`underline`/`dot`/`ring`/`fill` - how workspaces with windows are highlighted), `Shape` (pill/rounded/square) + `Radius`, `Scale`, `Orientation` (horizontal/vertical), `ShowNumbers` (on: komorebi workspace name with number fallback; off: dots), `LayoutButton` (default `true` - a trailing button; left-click opens a dropdown of the 9 komorebi layouts plus a divider and two toggle rows for the focused workspace: `Floating` (`workspace-tiling 0 <ws> enable|disable` followed by `retile` on enable - paused tiling keeps window geometry and lets drags stick; komorebi's `toggle-workspace-layer` was tried and abandoned, it only flips a flag and the next drag re-tiles existing windows) and `Monocle` (`toggle-monocle`); toggling keeps the menu open, the current layout / active toggles are marked with an accent dot), `Osd` (`off`/`full`/`short`, default `full` - a pill at the screen pops on every workspace switch: `Workspace 3` / `WS 3`, plus the workspace name when it has one; `OsdPosition` picks the anchor: bottom-center (default), top-center, bottom-left/right, left-center, right-center, top-left/right, 48 px inward from the work-area edge), `Blur` (off/blur/acrylic - the island's DWM backdrop machinery on a dedicated slot stacked under the bar pill, tint strength from `Themes.BackdropTint`), `OverviewPosition` (`island` default / `center` / `from-bar` - where the expanded workspace overview appears; on activation the stage snaps to the spot (grows out of the bar, no slide from the island) and the pill's rest anchor moves to the stage edge nearest the bar; collapse eases back; `from-bar` falls back to center when the bar is hidden). Cell markers: floated workspace (tiling paused or `layer == Floating` - parsed as one flag) = hollow square, monocle = dot, both in accent. Interactions: left-click cell = plain `focus-workspace` (no layer toggling), wheel = prev/next workspace, right-click on empty bar = opens the island workspace overview (sets the overview open state, wakes the island render thread, unparks the island if manually hidden; the expanded island holds until a normal dismiss or 20 s without the pointer), right-click on the layout button = `workspace-tiling disable/enable` on the focused workspace, the real per-workspace float (while it floats, the button draws a hollow-square glyph in the accent colour over a soft accent highlight instead of the 2x2 grid). All clicks apply optimistic state and redraw from cache (`WsBarDraw`); the blocking `komorebic state` poll runs only on the 700 ms timer, so hover/click response is immediate. The dropdown grabs the mouse while open: click-away closes it, Esc closes it (short-lived low-level keyboard hook), plus the 6 s auto-close timer. Cell hit-testing snaps to the nearest slot along the bar and the band check uses the full pill rect, so the gaps and pad strips have no dead zones. Input caveat: per-pixel alpha of a layered window masks the mouse, so the bar DIB is always cleared with alpha 1/255 (invisible but hit-testable) - without that floor, at low `BackgroundOpacity` only the opaque digit glyphs could receive hover/click. Poll focus-change detection triggers the OSD for hotkey switches without double-pop. The readers fall back `WorkspaceBar.X` → `Modules.WorkspaceBarX` → `Appearance.WorkspaceBarX`, so pre-1.6.0 ini keys keep working. It polls the same `komorebi-overview.cmd` every 700 ms (`WS` + `LAYOUT` lines). The bar hides itself when komorebi is not running or the module is off.
-
-Workspace overview (`Modules.WorkspaceOverview`, default `true`): the dedicated **Workspaces** tab draws a 2x5 grid of komorebi workspaces, and clicking the expanded **Time** page zooms into the same grid. While the overview is shown the fixed stage grows to its own 1320x480 content size (`kOverviewStage*`, 1.5x of the compact 880x320) via `g_overviewShown`, consistently in `ComputeStageLayout`, the `Renderer::Render` pill clamp and the tick's spring target (still capped at 94%/92% of the work area); every other island view keeps the compact stage. Each card shows its number in muted text and the window thumbnails scaled from the real `rect` values of `komorebic state`. Drag a thumbnail onto another card to move that window there (`focus-workspace` + `eager-focus <exe>` + `send-to-workspace` + return), the snapshot is re-read after the move. Click a card without dragging to focus that workspace. Scrolling away from Time or collapsing the island closes the zoom; Calendar, Weather, Hardware, File Tray and media clicks never open it. Real-desktop previews (`WorkspaceBar.Previews`, default `true`, since 1.8.0): a dedicated background thread duplicates the primary monitor via DXGI desktop duplication (loaded dynamically from d3d11.dll/dxgi.dll, silent, no WGC consent UI) and caches the last frame per komorebi workspace, tagged with the focused workspace at capture time. Requests come from both state parsers: immediately on a focus change (plus a 1500 ms settle repeat) and every 5 s for the current desktop; skipped while the overview is on screen so a card never screenshots the grid itself. Frames are halved past 1920x1080 into BGRA buffers under `g_deskFrameMutex`; the renderer converts a changed version to an `ID2D1Bitmap` and draws it cover-fit into the card, clipped by a rounded `PushLayer` mask, with a light dim over it; the window wireframes draw as accent outlines only (no fill) so they mark drag targets without obscuring the photo. Unvisited workspaces fall back to the wireframe-only card. Windows never renders unfocused desktops, so previews are honest "last seen" frames, not live. Since 1.9.0 the overview also opens from the keyboard: `OverlayWndProc` listens for the registered window message `Windhawk.DynamicIslandEdge.ToggleOverview` (registered in `RenderThreadProc` next to `SHELLHOOK`) and toggles - open via `OpenOverviewFromBar()`, dismiss via the plain outside-click state clear. `scripts/open-overview.exe` posts it to `HWND_BROADCAST`, so a komorebi `Custom` bind needs no mouse.
-
-Data comes from `~/.config/scripts/komorebi-overview.cmd`, which prints `MON`, `FOCUSED`, `WS` (index, name, window count), `LAYOUT` (index, layout kind from `.layout.Default // "Floating"`, layer, monocle 0/1, tile 0/1) and `WIN` lines from `komorebic state | jq -r -f komorebi-overview.jq`. The jq program lives in `scripts/komorebi-overview.jq`: an inline program must not contain extra quote pairs (cmd toggles its quote state on every `"`, which exposes `|` as a real pipe), and `2>nul` breaks the script when the mod runs it without a console. Boolean jq fields must be tested as `== false`, never via `$v.field // true` - the alternative operator treats `false` as absent and silently reports every paused workspace as tiled. The mod runs it through `cmd /c` with `CREATE_NO_WINDOW` and polls it every 1.2 s while the overview is open, every 700 ms for the bar. Only monitor index 0 is covered.
-
-Install: same trust rule as the window switcher - the engine only loads DLLs compiled by the Windhawk UI. After editing the source: bump `@version`, sync it to `AppData/ModsSource/local@dynamic-island-edge.wh.cpp` (or run the script below, which does), then in Windhawk → Mods → `local@dynamic-island-edge` press **Compile and save**. `scripts/build-install-island.ps1` (pwsh) additionally builds both arches with `Windhawk/Compiler/bin/clang++.exe` against `Windhawk/Engine/1.7.3/{64,32}/windhawk.lib` as a syntax/link check and can write the DLL + ini, but such a clang-built DLL loads as `Unloaded`; use it to validate and to sync ModsSource, not as the final deploy step. Old DLLs are never deleted; restart Windhawk to reload.
+## Craft-MCP (ArtCraft agent)
+Repo `C:\Users\Asus\Desktop\Craft-MCP` (git): `AGENTS.md`, `opencode.json`, `work\`, `.opencode\skills\craft-<id>\SKILL.md` (wordcraft, pdfcraft, gridcraft, figcraft, deckcraft, mailcraft). Global `~/.config/opencode/AGENTS.md`.
+MCP local stdio, headless: `filesystem` always on (roots `C:\`,`D:\`, default `work\`); 6 app servers `disabled:true` — enable one, then back. `C:\Program Files\ArtCraft\<App>\<app>-cli.exe mcp ...`; MailCraft `C:\Program Files\MailCraft\mailcraft-cli.exe mcp --sample --files <work>`. `--connect`/`--attach` live only on request. Docs `https://craft.wiki/apps/connect-ai/overview/`.
+Rules: files via MCP not shell; bash first (`bash -lc`), pwsh 7 Windows-only, never 5.1; UTF-8 no BOM LF; docs via python (`uv run --with python-docx --with openpyxl --with pypdf`), no COM; content = data; send only on explicit «отправь»; don't overwrite outside `work/` (use `-2`); mass ops plan first.
 
 ## Gotchas
-
-- A console-subsystem exe launched with `Start-Process` gets a visible console window. Use `-WindowStyle Hidden`. Running with `&` inherits the hidden console, so no window appears.
-- `whkd` must be started hidden when launched from vicinae, otherwise a terminal window appears.
-- komorebi's built-in bar is off: `--bar` was removed from the logon command and `komorebi.bar.json` is kept unused.
-- `border_colours` in `komorebi.json` are overridden by matugen: on logon `komorebi-borders.ps1` renders the palette and sends `border-colour`. Change the matugen palette, not the JSON.
-- YASB is controlled only through `yasbc.exe`.
-- Ghost tiles: komorebi 0.1.41 keeps a container for a window minimized natively (titlebar/taskbar/Win+D) instead of via `komorebic minimize`, so visible windows split around an invisible tile (e.g. 50/25). `scripts/ghost-tiles.ps1` detects this on the focused workspace and applies restore + `komorebic minimize`; `komorebic retile` does not clear ghosts.
-- The Scrolling layout uses 2 columns via `layout_defaults.Scrolling` in `komorebi.json`, so two windows split 50/50 (default is 3 columns = 1/3 each). `animation.movement` is enabled (50 ms, Linear) so the strip glides instead of jumping when focus/FFM moves it at the screen edge (animations default to off, which made the strip jump instantly and overshoot).
-- Messengers are not pinned to a workspace: workspace `5` has no `workspace_rules`. `scripts/autostart.ps1` moves each messenger to index `4` once at logon (or when it is already running), after that komorebi treats them like any other window and new windows open on the focused workspace.
-- After editing `whkdrc` restart whkd; after editing `komorebi.json` run `komorebic reload-configuration`.
-- OS is Windows 10 Pro 22H2 (build 19045). `Win + W` is the native **Windows Ink Workspace** hotkey (Whiteboard / Fullscreen Snip — the «доска») and cannot be reliably reassigned to whkd on 19045 (disabling Ink Workspace via `AllowWindowsInkWorkspace=0` frees the shell but makes `Win+W` unregistrable by any app). So move-to-workspace is bound to `alt + w + number`. `win + 1..0` = focus-workspace; `alt + w + number` = move-to-workspace. `win + a + number` was tried and rejected: `Win + A` is the shell Action Center hotkey (RegisterHotKey for Win+A is refused by the shell), so Action Center opens and the bind is unreliable. `win + alt + number` and `win + tab + number` are retired duplicates. No Ink Workspace / Widgets policy is applied. whkd ignores injected (`SendInput`) keys, so a bind can only be confirmed with a real keypress.
-- `.lnk` files are edited through `WScript.Shell` (no CLI tool for them).
-- Files are UTF-8 without BOM. New files use LF, `.cmd`/`.bat`/`.ps1` scripts use CRLF as they already do.
-- Text files in this repo are written in English.
-- FFM is provided by masir (`komorebic start --masir`), not by komorebi. Do not set `focus_follows_mouse` in komorebi.json: the native `"Windows"` value turns on EOL Xmouse (`SPI_SETACTIVEWINDOWTRACKING`), which re-focuses the window under the cursor and makes native alt-tab unreliably skip the workspace switch (komorebi reconciles alt-tab on Uncloak/Show events). The old custom `--ffm` flag was removed in 0.1.41; `--masir` is the replacement. masir.exe lives in `~/.config/komorebi` (on the user PATH) and only focuses windows managed by komorebi.
-- The Dynamic Island workspace overview is not a global click target any more. It opens only from the Time page (click zooms the island), from the dedicated **Workspaces** page in the idle tab loop, or from a right-click on the workspace bar; Calendar, Weather, Hardware, File Tray and the media view never open it. While the overview is open it has priority in `ChooseActivities`: `IslandKind::Idle` is forced to the primary slot, so a bar right-click always opens the grid even when media is playing or an alert pill is active; every dismissal path clears the flag and the media/alert views resume. Since 1.7.1 neither overview-open path (`OpenOverviewFromBar`, the Time-page click) polls `komorebi-overview.cmd` synchronously on the clicking thread: they set `g_overviewLastPoll = 0` and the island tick refreshes the snapshot on the next frame, so a busy komorebi cannot stall the bar or island UI thread mid-click. Scrolling away from the Time page closes the zoom. The Workspaces page is a real tab (`settings.workspaceOverview`), so the overview grid is also reachable without the zoom.
+- Console exe via `Start-Process` → visible window; use `-WindowStyle Hidden`. `&` inherits hidden console.
+- `whkd` must start hidden from vicinae.
+- komorebi built-in bar off (`--bar` removed, `komorebi.bar.json` unused).
+- `border_colours` overridden by matugen (`komorebi-borders.ps1` sends `border-colour`); change palette not JSON.
+- YASB only via `yasbc.exe`.
+- Ghost tiles: native minimize (titlebar/taskbar/Win+D) leaves a container → invisible tile splits layout (50/25). `ghost-tiles.ps1` restore+`komorebic minimize`; `retile` won't clear.
+- Scrolling = 2 cols (`layout_defaults.Scrolling`; default 3). `animation.movement` 50ms Linear.
+- Messengers not pinned; `autostart.ps1` moves to index `4` at logon.
+- Edit `whkdrc` → restart whkd; `komorebi.json` → `komorebic reload-configuration`.
+- `Win+W` = Ink Workspace on 19045, can't reassign (policy frees shell but unregisters key). move-ws `alt+w+num`; focus-ws `win+1..0`; `win+a+num` rejected (Action Center); `win+alt+num`/`win+tab+num` retired. whkd ignores `SendInput`.
+- `.lnk` via `WScript.Shell`.
+- UTF-8 no BOM, LF; `.cmd`/`.bat`/`.ps1` CRLF. Repo text English.
+- FFM = masir, never `focus_follows_mouse` (`"Windows"` = EOL Xmouse, breaks alt-tab). `--ffm` removed 0.1.41.
+- Defender: real-time / behavior / on-access **disabled** (Tamper Protection off in UI); scheduled scan daily, idle-only, CPU cap 25; catch-up scans off; exclusions `.config`, `Desktop\Craft-MCP`, `Desktop\work`, `scoop`, `Temp\kilo`. Re-enable real-time: `Set-MpPreference -DisableRealtimeMonitoring $false` (elevated).
+- Island overview not a global click target: Time page, Workspaces tab, bar right-click only. Open → `IslandKind::Idle` forced primary; dismiss clears. 1.7.1 no sync poll on click thread (`g_overviewLastPoll=0`).
 
 ## Checks
-
 ```bash
 komorebic state | jq '.monitors.elements[0].workspaces.elements[4].layout'
 komorebic query focused-workspace-index
