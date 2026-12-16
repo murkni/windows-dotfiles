@@ -12,6 +12,7 @@ Win10 Pro 22H2 (19045). User `Asus`. Root `C:\Users\Asus\.config` (= `~/.config`
 | Launcher | vicinae | `%LOCALAPPDATA%\vicinae\config\settings.json` |
 | Colours | matugen | `matugen/config.toml`, `komorebi/matugen.exe` |
 | Mods | Windhawk | `Windhawk/`, sources `windhawk-mods/` |
+| Player | mpv 0.42 | `%APPDATA%\mpv\` (adapted from blackcityskyline/dots) |
 | Tool cfg | browse, kilo, opencode, scoop | same-named dirs |
 
 ## Config root
@@ -60,8 +61,9 @@ komorebi has no XDG: reads `%USERPROFILE%` unless `KOMOREBI_CONFIG_HOME=%USERPRO
 | 4 left / 4 right | F13 / F14 | `ws-next.ps1` / `ws-prev.ps1` |
 | 3 down / 3 up | F15 / F16 | `close-window.ps1` / `minimize-window.ps1` |
 | 4 up / 4 down | F19 / F20 | `fullscreen.ps1` / `float-toggle.ps1` |
+| 3 tap | F17 | workspace overview (`open-overview.exe`, same as `win+escape`) |
 
-Registry value = `(vk << 16)`, `0xFFFF` = custom. `gestures.ps1 -Watch` re-applies while komorebi runs, restores `gestures-backup.json` on stop.
+Registry value = `(vk << 16)`, `0xFFFF` = custom. `gestures.ps1 -Watch` re-applies while komorebi runs, restores `gestures-backup.json` on stop. 3-tap is `$tapTargets` in `gestures.ps1`: `ThreeFingerTapEnabled=65535`, `CustomThreeFingerTap=7`, `CustomThreeFingerTapKeyParams=(F17<<16)` — same enable/restore cycle as slides. Backup trio holds the `win+esc` combo recorded via Advanced gesture configuration (`0x1B0004`), restored on komorebi stop (then tap synthesizes win+esc, whkd off = no-op). Mid-session registry change needs explorer restart (or relogon) — shell caches touchpad settings at start; values set at logon by watcher are unaffected. whkd can't bind mouse buttons (no mouse VKs, `RegisterHotKey`), hence F17 instead of real middle click; physical middle button unaffected.
 
 ## keybinds-helper
 .NET Framework GUI, no console. `Win + /` (`win + oem_2`) opens / focuses. `Ctrl+F`/`Ctrl+K`/`/` search; `Esc` clears then closes (fullscreen: restore first); `F11` fullscreen. Borderless, min 760x540, header/double-click maximize, edge resize.
@@ -95,6 +97,12 @@ Survives: logon prompt Yes/No; Restart → komorebi+ws-indicator (whkd with it; 
 ## vicinae
 `.ps1` header: `#!/usr/bin/env pwsh`, `# @vicinae.schemaVersion 1`, `# @vicinae.title ...`, `# @vicinae.keywords ["..."]`, `# @vicinae.mode silent`. Scanned: `~/.config`, `~/.config/scripts` (`providers.scripts.preferences.customDirs`); restart vicinae after adding a dir.
 `little-chrome` ext (`%LOCALAPPDATA%\vicinae\data\extensions\little-chrome`) needs `sqlite3` on PATH → `scoop install sqlite` (`~\scoop\shims\sqlite3.exe`, shims on user PATH); restart vicinae.
+
+## mpv
+Config `%APPDATA%\mpv\` (mpv install `C:\Program Files\MPV Player\mpv.exe`, not on PATH). Adapted from `blackcityskyline/dots` `dot_config/mpv/`: `input.conf`, `script-opts/uosc.conf`, `scripts/{delete-file,filenavigator}.lua`, `fonts/` verbatim (uosc `color=` line hand-matched to current wallpaper tones, NOT matugen-templated); `mpv.conf` Windows-adapted (`hwdec=d3d11va`, no `gpu-context=wayland`, no `/usr/share`+`/etc` scripts, `mpris.so`/`autocrop`/`sponsorblock.so`/`dch.conf` dropped — Linux-only or generated, absent from repo).
+uosc: upstream `tomasklaen/uosc` main (`scripts/uosc/`), NOT author's patched copy (`~/.config/mpv/uosc`, not in dots repo) — menu closes on click like stock uosc; author's keeps it open. `quality-menu.lua` = dyphire/mpv-config copy (has `quality_menu/video_formats_toggle`, matches author's F bind). yt-dlp via scoop.
+Menu key: the shared Right-Ctrl/Menu key taps as VK_APPS → mpv sees `MENU`. Bound `MENU` and `Shift+F10` (mpv's default alias pair) → `script-binding uosc/menu` (hamburger/main menu, keyboard nav with 1st item preselected). Author's original binds MENU → `select/menu` (console menu, still on `g-m` by default) and right-click → `uosc/menu-blurred`. If the key reports something else: `mpv --input-test`, press it, read the OSD key name, rebind that name. whkdrc has no Menu binding.
+Verify: `mpv --vo=null --ao=null --frames=2 --log-file=<tmp>` — no `[e]` lines, all 4 scripts + uosc_icons font load.
 
 ## SWS mod (Alt+Grave)
 Catalog `simple-window-switcher` (Lone v2.1) always grabs Alt+Tab/Shift/Ctrl/Win+Tab, blocks Explorer `RegisterHotKey`, no off switch. Patching compiled DLL in `AppData/Engine/Mods/{32,64}` fails (loads into explorer but `Unloaded` in windhawk.exe, switcher lives there). Verified.
@@ -134,7 +142,7 @@ Rules: files via MCP not shell; bash first (`bash -lc`), pwsh 7 Windows-only, ne
 - `.lnk` via `WScript.Shell`.
 - UTF-8 no BOM, LF; `.cmd`/`.bat`/`.ps1` CRLF. Repo text English.
 - FFM = masir, never `focus_follows_mouse` (`"Windows"` = EOL Xmouse, breaks alt-tab). `--ffm` removed 0.1.41.
-- Defender: real-time / behavior / on-access **disabled** (Tamper Protection off in UI); scheduled scan daily, idle-only, CPU cap 25; catch-up scans off; exclusions `.config`, `Desktop\Craft-MCP`, `Desktop\work`, `scoop`, `Temp\kilo`. Re-enable real-time: `Set-MpPreference -DisableRealtimeMonitoring $false` (elevated).
+- Defender: real-time / behavior / on-access / IOAV / script **disabled** via `Set-MpPreference` + `HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection` policy (Tamper Protection off); scheduled scan task disabled; `WinDefend` service stays Automatic/running (service keys ACL-locked even for admin, `sc config` = Access Denied) but engine inert. Re-disabled 2026-12-14 after Windows had re-enabled everything. Re-enable real-time: remove policy keys + `Set-MpPreference -DisableRealtimeMonitoring $false` (elevated).
 - Island overview not a global click target: Time page, Workspaces tab, bar right-click only. Open → `IslandKind::Idle` forced primary; dismiss clears. 1.7.1 no sync poll on click thread (`g_overviewLastPoll=0`).
 
 ## Checks

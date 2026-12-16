@@ -30,6 +30,15 @@ $targets = [ordered]@{
   'FourFingerDown'  = 0x00830000   # F20: tile/float toggle
 }
 
+# 3-finger tap custom shortcut uses a separate value pair: CustomThreeFingerTap=7
+# means "custom shortcut", ThreeFingerTapEnabled=65535 selects custom mode.
+$tapTargets = [ordered]@{
+  'ThreeFingerTapEnabled'         = 65535
+  'CustomThreeFingerTap'          = 7
+  # keybinds-helper: Workspace overview | Открыть обзор рабочих столов | Open the workspace overview
+  'CustomThreeFingerTapKeyParams' = 0x00800000   # F17: workspace overview (whkdrc)
+}
+
 # Plain flags that must be on for the swipes to fire at all.
 $flags = @('ThreeFingerSlideEnabled', 'FourFingerSlideEnabled')
 
@@ -68,6 +77,11 @@ function Save-Backup {
     $saved[$n] = @{ action = (Read-Value $n); keyparams = $null }
     $changed = $true
   }
+  foreach ($n in $tapTargets.Keys) {
+    if ($null -ne $saved[$n]) { continue }
+    $saved[$n] = @{ action = (Read-Value $n); keyparams = $null }
+    $changed = $true
+  }
   if ($changed) {
     $saved | ConvertTo-Json -Depth 3 | Set-Content -Path $backup -Encoding utf8
   }
@@ -90,6 +104,15 @@ function Restore-Backup {
       Remove-ItemProperty -Path $key -Name "${n}KeyParams" -ErrorAction SilentlyContinue
     }
   }
+  foreach ($n in $tapTargets.Keys) {
+    $e = $saved[$n]
+    if ($null -eq $e) { continue }
+    if ($null -ne $e.action) {
+      Set-ItemProperty -Path $key -Name $n -Value ([int]$e.action) -Type DWord
+    } else {
+      Remove-ItemProperty -Path $key -Name $n -ErrorAction SilentlyContinue
+    }
+  }
   foreach ($n in $flags) {
     $e = $saved[$n]
     if ($null -eq $e) { continue }
@@ -109,6 +132,9 @@ function Enable-Gestures {
   foreach ($n in $targets.Keys) {
     Set-ItemProperty -Path $key -Name $n -Value 65535 -Type DWord
     Set-ItemProperty -Path $key -Name "${n}KeyParams" -Value ([int]$targets[$n]) -Type DWord
+  }
+  foreach ($n in $tapTargets.Keys) {
+    Set-ItemProperty -Path $key -Name $n -Value ([int]$tapTargets[$n]) -Type DWord
   }
   Set-Content -Path $state -Value 'on' -Encoding utf8
   return $true

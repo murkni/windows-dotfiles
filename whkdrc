@@ -180,5 +180,7 @@ f13 : wscript.exe "C:\Users\Asus\.config\scripts\run-hidden.vbs" "C:\Users\Asus\
 f14 : wscript.exe "C:\Users\Asus\.config\scripts\run-hidden.vbs" "C:\Users\Asus\.config\scripts\ws-prev.ps1"
 f15 : wscript.exe "C:\Users\Asus\.config\scripts\run-hidden.vbs" "C:\Users\Asus\.config\scripts\close-window.ps1"
 f16 : wscript.exe "C:\Users\Asus\.config\scripts\run-hidden.vbs" "C:\Users\Asus\.config\scripts\minimize-window.ps1"
+# keybinds-helper: Workspace overview | Открыть обзор рабочих столов | Open the workspace overview
+f17 : start "" "C:\Users\Asus\.config\scripts\open-overview.exe"
 f19 : wscript.exe "C:\Users\Asus\.config\scripts\run-hidden.vbs" "C:\Users\Asus\.config\scripts\fullscreen.ps1"
 f20 : wscript.exe "C:\Users\Asus\.config\scripts\run-hidden.vbs" "C:\Users\Asus\.config\scripts\float-toggle.ps1"
